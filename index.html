@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Live Satellite Tracker</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='9' fill='%232b5ea8'/%3E%3Cellipse cx='16' cy='16' rx='15' ry='5' fill='none' stroke='%23ffd166' stroke-width='1.6' transform='rotate(-30 16 16)'/%3E%3Ccircle cx='28' cy='10' r='2.4' fill='%23ffd166'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/src/ui/style.css" />
+  </head>
+  <body>
+    <div id="view"></div>
+    <div id="labels"></div>
+    <div id="tooltip" hidden></div>
+
+    <aside id="hud">
+      <h1>Live Satellite Tracker</h1>
+      <dl>
+        <dt>Time (UTC)</dt>     <dd id="hud-time">–</dd>
+        <dt>Earth turned</dt>   <dd id="hud-gmst" title="Greenwich Mean Sidereal Time: the angle from the spring-equinox direction to the Greenwich meridian">–</dd>
+        <dt>Sun overhead</dt>   <dd id="hud-subsolar" title="The point on Earth where the Sun is straight up right now">–</dd>
+        <dt>You</dt>            <dd><span id="hud-you">–</span> <button id="loc-edit" class="link" type="button">change</button></dd>
+      </dl>
+      <form id="loc-form" hidden>
+        <input id="loc-input" placeholder="latitude, longitude   e.g. 51.48, -0.01" autocomplete="off"
+               aria-label="Your location as latitude, longitude in degrees (north and east positive)" />
+        <button type="submit">Set</button>
+        <button id="loc-gps" type="button" title="Ask the browser for your location">Use GPS</button>
+      </form>
+      <h2>Famous satellites</h2>
+      <ul id="famous-list"></ul>
+      <div id="focus-card">
+        <h3 id="focus-name">International Space Station</h3>
+        <p id="focus-about" class="about"></p>
+        <dl>
+          <dt>Over</dt>         <dd id="focus-over" title="The point on the ground straight below it">loading…</dd>
+          <dt>Altitude</dt>     <dd id="focus-alt">–</dd>
+          <dt>Speed</dt>        <dd id="focus-speed">–</dd>
+          <dt>Orbit</dt>        <dd id="focus-orbit">–</dd>
+          <dt>Orbit data</dt>   <dd id="focus-age" title="Time since the orbit was measured (its epoch). SGP4 drifts a few km per day after it.">–</dd>
+        </dl>
+        <button id="follow" class="wide" disabled>Follow</button>
+      </div>
+      <h2>Starlink</h2>
+      <label class="toggle"><input type="checkbox" id="starlink-on" checked /> Show <span id="starlink-count">loading…</span></label>
+      <ul id="starlink-legend"></ul>
+      <p id="starlink-picked" class="hint">Point at a dot to see which satellite it is; click to show its orbit.</p>
+      <h2>Time</h2>
+      <div id="speed" role="group" aria-label="Time speed">
+        <button data-speed="1" class="on">Live</button>
+        <button data-speed="60">1 min/s</button>
+        <button data-speed="600">10 min/s</button>
+        <button data-speed="3600">1 h/s</button>
+      </div>
+    </aside>
+
+    <aside id="passes" class="panel">
+      <details id="sky" open>
+        <summary>Your sky now</summary>
+        <canvas id="sky-canvas" aria-label="Chart of your sky: centre is straight overhead, the edge is the horizon"></canvas>
+        <p id="sky-now" class="sky-now"></p>
+        <p class="sky-key">Hold it overhead: <b>centre</b> = straight up, edge = horizon, <b>north</b> at the top, <b>east on the left</b>.
+          Solid line = you can see it; dashed = in Earth’s shadow or a bright sky.</p>
+      </details>
+      <h2 class="passes-title">ISS passes you can see</h2>
+      <p class="headline">Waiting for your location…</p>
+      <ol class="list"></ol>
+      <p class="note"></p>
+    </aside>
+
+    <footer id="credit">Earth maps: <a href="https://www.solarsystemscope.com/textures/" target="_blank" rel="noopener">Solar System Scope</a> (CC BY 4.0)</footer>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

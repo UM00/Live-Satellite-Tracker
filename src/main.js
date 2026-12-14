@@ -1,0 +1,532 @@
+// main.js - sets up the 3D view and runs the frame loop.
+
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { SimClock } from './clock.js';
+import { gmst } from './astro/sidereal.js';
+import { sunDirection, sunRaDec } from './astro/sun.js';
+import { toSceneXYZ } from './astro/frames.js';
+import { Globe } from './scene/globe.js';
+import { starfield } from './scene/stars.js';
+import { fetchGP } from './data/celestrak.js';
+import { Satellite } from './orbit/satellite.js';
+import { SatelliteView } from './scene/satelliteView.js';
+import { compass, findPasses, makeObserver, skyAt, sunLook, swarmInSky } from './orbit/passes.js';
+import { SkyChart } from './ui/skyChart.js';
+import { fmtMag } from './orbit/brightness.js';
+import { FAMOUS } from './orbit/famous.js';
+import { PassesPanel } from './ui/passesPanel.js';
+import { SwarmView } from './scene/swarmView.js';
+import { SHELLS, meanAltitudeKm, shellOf } from './orbit/starlink.js';
+
+// ---------------------------------------------------------------- renderer, scene, camera
+const view = document.getElementById('view');
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+view.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.01, 2000);
+
+// Orbit around Earth's centre: drag to turn, wheel to zoom. The camera is in
+// the ECI frame, so with "Live" speed you can watch Earth turn beneath it.
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.enablePan = false;
+controls.minDistance = 1.15;   // just above the clouds
+controls.maxDistance = 70;     // geostationary orbit is at 6.6 Earth radii; Chandra reaches 22
+
+scene.add(starfield());
+const globe = new Globe(scene, `${import.meta.env.BASE_URL}textures/`);
+const clock = new SimClock();
+
+// ---------------------------------------------------------------- helpers
+const sunScene = new THREE.Vector3();
+function sunInScene(date) {
+  return sunScene.fromArray(toSceneXYZ(sunDirection(date))).normalize();
+}
+
+// Start looking at the day side (for the REAL now), turned a little so the dawn/dusk line shows.
+const start = sunInScene(clock.now()).clone();
+// ?at=2026-12-14T19:42Z starts the clock at another moment (e.g. to preview a pass tonight).
+const at = new URLSearchParams(location.search).get('at');
+if (at && !Number.isNaN(Date.parse(at))) {
+  clock.jumpTo(new Date(at));
+  document.querySelector('#speed button[data-speed="1"]').classList.remove('on');   // not "Live" any more
+}
+start.applyAxisAngle(new THREE.Vector3(0, 1, 0), -0.6).setY(start.y + 0.25).setLength(3.4);
+camera.position.copy(start);
+
+// ---------------------------------------------------------------- where you are
+// Chosen in this order: ?loc=lat,lon in the address, then a place typed in
+// before (saved in this browser), then the browser's own location (it asks).
+// Your location never leaves the browser: all the sums happen here.
+const LOCATION_KEY = 'tracker:location';
+const hudYou = document.getElementById('hud-you');
+const locForm = document.getElementById('loc-form');
+const locInput = document.getElementById('loc-input');
+let observer = null;                 // makeObserver(...) once known
+let youMarker = null;
+
+function fmtPlace(lat, lon) {
+  return `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? 'N' : 'S'}, ${Math.abs(lon).toFixed(2)}°${lon >= 0 ? 'E' : 'W'}`;
+}
+
+function setLocation(lat, lon, { save = false } = {}) {
+  observer = makeObserver(lat, lon, 0);
+  if (save) localStorage.setItem(LOCATION_KEY, JSON.stringify({ lat, lon }));
+  if (!youMarker) {
+    youMarker = new THREE.Mesh(new THREE.SphereGeometry(0.014, 16, 8), new THREE.MeshBasicMaterial({ color: 0x7ee08a }));
+    globe.attachToGround(youMarker, new THREE.Vector3());
+  }
+  // Lifted just above the cloud layer (globe.js) so the clouds don't hide it.
+  youMarker.position.fromArray(toSceneXYZ(observer.ecef)).multiplyScalar(1.009);
+  hudYou.textContent = fmtPlace(lat, lon);
+  locInput.value = `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+  refreshPasses(clock.now());
+}
+
+// "51.48, -0.01" -> [51.48, -0.01], or null if it isn't a place on Earth.
+function parsePlace(text) {
+  const m = text.trim().match(/^(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)$/);
+  if (!m) return null;
+  const lat = Number(m[1]), lon = Number(m[2]);
+  return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? [lat, lon] : null;
+}
+
+function askBrowser() {
+  if (!('geolocation' in navigator)) { hudYou.textContent = 'not available: type it in'; return; }
+  hudYou.textContent = 'asking the browser…';
+  navigator.geolocation.getCurrentPosition(
+    (p) => setLocation(p.coords.latitude, p.coords.longitude, { save: true }),
+    () => {
+      hudYou.textContent = 'not shared';
+      locForm.hidden = false;
+      passesPanel.message('Share your location, or type it in on the left, to see when satellites pass over you.');
+    },
+    { maximumAge: 10 * 60 * 1000, timeout: 15000 },
+  );
+}
+
+document.getElementById('loc-edit').addEventListener('click', () => {
+  locForm.hidden = !locForm.hidden;
+  if (!locForm.hidden) locInput.focus();
+});
+locForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const place = parsePlace(locInput.value);
+  locInput.classList.toggle('bad', !place);
+  if (place) { setLocation(...place, { save: true }); locForm.hidden = true; }
+});
+document.getElementById('loc-gps').addEventListener('click', () => { locForm.hidden = true; askBrowser(); });
+
+// ---------------------------------------------------------------- famous satellites
+// Each is loaded on its own (one small CelesTrak request each, cached 2 h).
+// One of them is "in focus": its orbit is drawn, the card shows its details,
+// "Follow" rides along with it, and the passes panel is about it.
+const labelLayer = document.getElementById('labels');
+const famous = new Map();            // key -> { info, view: SatelliteView, button }
+let focus = null;                    // the entry in focus
+const focusCard = {
+  name: document.getElementById('focus-name'),
+  about: document.getElementById('focus-about'),
+  over: document.getElementById('focus-over'),
+  alt: document.getElementById('focus-alt'),
+  speed: document.getElementById('focus-speed'),
+  orbit: document.getElementById('focus-orbit'),
+  age: document.getElementById('focus-age'),
+};
+const followButton = document.getElementById('follow');
+const params = new URLSearchParams(location.search);
+const wantedFocus = (params.get('follow') ?? params.get('sat') ?? 'iss').toLowerCase();
+const hex = (c) => `#${c.toString(16).padStart(6, '0')}`;
+
+const famousList = document.getElementById('famous-list');
+for (const info of FAMOUS) {
+  const li = document.createElement('li');
+  li.innerHTML = `<button type="button" disabled title="${info.name}"><span class="dot" style="background:${hex(info.color)}"></span>${info.label}</button>`;
+  const button = li.querySelector('button');
+  button.style.color = hex(info.color);
+  button.addEventListener('click', () => { setFocus(info.key); if (!following) followButton.click(); });
+  famousList.appendChild(li);
+  const entry = { info, view: null, button };
+  famous.set(info.key, entry);
+
+  fetchGP({ CATNR: info.id })
+    .then(({ records }) => {
+      const sat = new Satellite(records[0]);
+      sat.stdMag = info.stdMag;                    // for brightness estimates (brightness.js)
+      entry.view = new SatelliteView(scene, sat, labelLayer, { color: info.color, label: info.label, showOrbit: false });
+      button.disabled = false;
+      button.style.color = '';
+      button.querySelector('.dot').title = sat.name;
+      console.info(`${info.label}: CelesTrak name "${sat.name}", epoch ${sat.epoch.toISOString()}`);
+      // The ISS is the default until the satellite asked for (?sat= or ?follow=) arrives.
+      if (info.key === wantedFocus) {
+        setFocus(info.key);
+        if (params.has('follow')) setFollowing(true);
+      } else if (!focus && info.key === 'iss') {
+        setFocus(info.key);
+      }
+    })
+    .catch((err) => {
+      button.title = `${info.name}: could not download its orbit`;
+      console.error(`Could not load ${info.name} (catalogue ${info.id}) from CelesTrak:`, err);
+    });
+}
+
+function setFocus(key) {
+  const entry = famous.get(key);
+  if (!entry?.view) return;
+  if (focus) { focus.view.setOrbitVisible(false); focus.view.setHighlighted(false); focus.button.classList.remove('on'); }
+  focus = entry;
+  entry.view.setOrbitVisible(true);
+  entry.view.setHighlighted(true);
+  entry.button.classList.add('on');
+  const { info } = entry;
+  focusCard.name.textContent = info.name;
+  focusCard.name.style.color = hex(info.color);
+  focusCard.about.textContent = info.about;
+  const shape = entry.view.sat.orbitShape();
+  const round = (km) => (km > 2000 ? Math.round(km / 100) * 100 : Math.round(km)).toLocaleString();
+  const period = entry.view.sat.periodMinutes;
+  const every = period < 120 ? `${period.toFixed(0)} min` : `${(period / 60).toFixed(1)} h`;
+  focusCard.orbit.textContent = Math.abs(shape.apogeeKm - shape.perigeeKm) < 50
+    ? `once every ${every}, tilted ${shape.inclination.toFixed(1)}°`
+    : `once every ${every}, ${round(shape.perigeeKm)}–${round(shape.apogeeKm)} km, tilted ${shape.inclination.toFixed(1)}°`;
+  followButton.disabled = false;
+  setFollowing(following);                         // refresh the button's text
+  passesPanel.setSatellite(info.label, info.nakedEye);
+  passWindow = null;                               // re-plan passes for this satellite
+  checkPasses(clock.now());
+}
+
+// "Follow" has two styles, depending on the orbit:
+//  - LOW orbits (ISS, Hubble, Terra...): ride along just behind the satellite,
+//    looking down at the ground it's crossing.
+//  - HIGH orbits (GPS, GOES, Chandra): look down onto the orbit's PLANE from
+//    outside, so the whole ring or ellipse, Earth and the satellite all fit.
+//    The direction perpendicular to the plane is r x v (position cross
+//    velocity, the "angular momentum" direction). A slight tilt toward the
+//    satellite keeps the camera off the exact pole, where the controls' "up"
+//    direction becomes ambiguous.
+// Dragging the view stops following.
+let following = false;
+function setFollowing(on) {
+  following = on;
+  followButton.classList.toggle('on', on);
+  const name = focus?.info.label ?? '';
+  followButton.textContent = on ? `Following ${name}` : `Follow ${name}`;
+}
+followButton.addEventListener('click', () => {
+  setFollowing(!following);
+  if (following && focus?.view.visible && focus.view.position.length() < 3 && camera.position.length() > 4) {
+    camera.position.setLength(2.2);                // low orbit: come in close
+  }
+});
+controls.addEventListener('start', () => setFollowing(false));
+
+const camTarget = new THREE.Vector3();
+const satDir = new THREE.Vector3(), planeNormal = new THREE.Vector3();
+function followFocus(dt, now) {
+  if (!following || !focus?.view.visible) return;
+  const ease = 1 - Math.exp(-dt / 0.35);           // smooth: eases in over ~1 s
+  const view = focus.view;
+  const r = view.position.length();
+  satDir.copy(view.position).normalize();
+  if (r < 3) {
+    // Low: same distance from Earth as now (zoom is yours), turned toward the satellite.
+    const distance = Math.max(camera.position.length(), r * 1.25);
+    camTarget.copy(camera.position).normalize().lerp(satDir, ease).normalize().multiplyScalar(distance);
+    camera.position.copy(camTarget);
+    return;
+  }
+  const pv = view.sat.stateAt(now);
+  if (!pv) return;
+  const p = toSceneXYZ(pv.position), v = toSceneXYZ(pv.velocity);
+  planeNormal.fromArray(p).cross(new THREE.Vector3().fromArray(v)).normalize();
+  if (planeNormal.dot(camera.position) < 0) planeNormal.negate();     // stay on the side we're already on
+  const apogee = (view.sat.orbitShape().apogeeKm + 6378.137) / 6378.137;  // Earth radii
+  camTarget.copy(planeNormal).addScaledVector(satDir, 0.35).normalize().multiplyScalar(apogee * 2.7);
+  camera.position.lerp(camTarget, ease);
+}
+
+// ---------------------------------------------------------------- passes over you
+const PASS_DAYS = 5;
+let passWindow = null;               // { from, until }: the stretch of time the list covers
+
+const passesPanel = new PassesPanel(document.getElementById('passes'), (pass) => {
+  // Jump to 30 s before it appears, at real speed, riding along with it.
+  clock.jumpTo(new Date(pass.visible.start.time.getTime() - 30 * 1000));
+  clock.setSpeed(1);
+  for (const b of document.querySelectorAll('#speed button')) b.classList.remove('on');
+  if (!following) followButton.click();
+});
+
+function refreshPasses(now) {
+  if (!observer || !focus) return;
+  const sat = focus.view.sat;
+  // Search from 20 min back, so a pass already under way is listed with its real start.
+  const passes = findPasses(sat, observer, new Date(now.getTime() - 20 * 60 * 1000), PASS_DAYS * 24)
+    .filter((p) => p.set.time > now);
+  passWindow = { from: now.getTime(), until: passes.length ? passes[0].set.time.getTime() : now.getTime() + 6 * 3600e3 };
+  // A geostationary satellite never rises or sets: it's always up, or never.
+  const sky = skyAt(sat, observer, now);
+  if (!passes.length && sky && sky.el > 0) {
+    const dir = compass(sky.az).long;
+    passesPanel.message(`${focus.info.label} never rises or sets from here: it hangs in the same spot, ${dir}, ${Math.round(sky.el)}° above the horizon (too faint to see without a telescope).`);
+    return;
+  }
+  passesPanel.show(passes, now, sat.dataAgeHours(now), PASS_DAYS);
+}
+
+// Called a few times a second. Re-plans when the first pass in the list is over,
+// or when the clock was moved outside the planned stretch.
+function checkPasses(now) {
+  if (!observer || !focus) return;
+  const t = now.getTime();
+  if (!passWindow || t < passWindow.from - 1000 || t > passWindow.until) refreshPasses(now);
+  else passesPanel.tick(now);
+}
+
+// ---------------------------------------------------------------- Starlink
+// The whole constellation: ~11,000 satellites, positions computed in a worker
+// (swarm.worker.js) and drawn as one point cloud (swarmView.js).
+let starlink = null;                 // a SwarmView once the data has arrived
+let picked = null;                   // { index, view: SatelliteView } for a clicked Starlink
+const starlinkOn = document.getElementById('starlink-on');
+const starlinkCount = document.getElementById('starlink-count');
+const starlinkPicked = document.getElementById('starlink-picked');
+const tooltip = document.getElementById('tooltip');
+const nf = new Intl.NumberFormat();
+
+fetchGP({ GROUP: 'starlink' })
+  .then(({ records }) => {
+    starlink = new SwarmView(scene, records, shellOf);
+    starlink.setVisible(starlinkOn.checked);
+    // The legend: one line per shell, with how many satellites are in it.
+    const counts = new Map();
+    for (const r of records) counts.set(shellOf(r), (counts.get(shellOf(r)) ?? 0) + 1);
+    document.getElementById('starlink-legend').replaceChildren(...SHELLS.filter((sh) => counts.get(sh)).map((sh) => {
+      const li = document.createElement('li');
+      li.innerHTML = `<span class="dot" style="background:#${sh.color.toString(16).padStart(6, '0')}"></span>${sh.label}<span class="n">${nf.format(counts.get(sh))}</span>`;
+      return li;
+    }));
+  })
+  .catch((err) => {
+    starlinkCount.textContent = '(could not download)';
+    console.error('Could not load Starlink from CelesTrak:', err);
+  });
+
+starlinkOn.addEventListener('change', () => {
+  starlink?.setVisible(starlinkOn.checked);
+  if (!starlinkOn.checked) { pick(-1); tooltip.hidden = true; }
+});
+
+// Pointing and clicking. A "raycaster" sends a ray from the camera through the
+// mouse pointer and reports which dots it passes close to.
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+let pointerDown = null;
+let hoverIndex = -1;
+
+function satelliteUnder(e) {
+  const r = renderer.domElement.getBoundingClientRect();
+  pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(pointer, camera);
+  return starlink ? starlink.pick(raycaster, camera) : -1;
+}
+
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (pointerDown) return;                      // dragging the view: no hover
+  hoverIndex = satelliteUnder(e);
+  tooltip.hidden = hoverIndex < 0;
+  if (hoverIndex >= 0) {
+    const rec = starlink.records[hoverIndex];
+    tooltip.textContent = `${rec.OBJECT_NAME} · ${meanAltitudeKm(rec).toFixed(0)} km · ${shellOf(rec).label}`;
+    tooltip.style.transform = `translate(${e.clientX + 14}px, ${e.clientY + 12}px)`;
+  }
+  renderer.domElement.style.cursor = hoverIndex >= 0 ? 'pointer' : '';
+});
+renderer.domElement.addEventListener('pointerleave', () => { tooltip.hidden = true; });
+renderer.domElement.addEventListener('pointerdown', (e) => { pointerDown = { x: e.clientX, y: e.clientY }; });
+renderer.domElement.addEventListener('pointerup', (e) => {
+  const click = pointerDown && Math.hypot(e.clientX - pointerDown.x, e.clientY - pointerDown.y) < 5;
+  pointerDown = null;
+  if (click && starlink) pick(satelliteUnder(e));   // a click (not a drag): select, or clear on empty space
+});
+
+// Show one Starlink's orbit and name, like the ISS.
+function pick(index) {
+  if (picked) { picked.view.dispose(); picked = null; }
+  if (index < 0) {
+    starlinkPicked.textContent = 'Point at a dot to see which satellite it is; click to show its orbit.';
+    return;
+  }
+  const rec = starlink.records[index];
+  const shell = shellOf(rec);
+  const sat = new Satellite(rec);
+  picked = { index, view: new SatelliteView(scene, sat, labelLayer, { color: shell.color, label: rec.OBJECT_NAME }) };
+  const launched = rec.OBJECT_ID?.slice(0, 4);
+  starlinkPicked.innerHTML = `<b>${rec.OBJECT_NAME}</b>: ${shell.label}, ~${meanAltitudeKm(rec).toFixed(0)} km up, `
+    + `one orbit every ${sat.periodMinutes.toFixed(0)} min, launched ${launched} (${rec.OBJECT_ID}). Click empty space to clear.`;
+}
+
+// ---------------------------------------------------------------- your sky (the round chart)
+const skyBox = document.getElementById('sky');
+const skyChart = new SkyChart(document.getElementById('sky-canvas'));
+const skyNow = document.getElementById('sky-now');
+let skyPath = null;                  // { key, points, ... }: the drawn pass, kept until the pass changes
+const timeFmt = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
+
+// The pass to draw: the one happening now, else the next one you can see, else the next one at all.
+function passToDraw(now) {
+  const passes = passesPanel.passes ?? [];
+  return passes.find((p) => p.rise.time <= now && now <= p.set.time)
+    ?? passes.find((p) => p.visible && p.visible.end.time > now)
+    ?? passes.find((p) => p.set.time > now);
+}
+
+// Sample a pass from rise to set (about 150 points, at least every 10 s).
+function samplePass(pass, sat) {
+  const t0 = pass.rise.time.getTime(), t1 = pass.set.time.getTime();
+  const step = Math.max(10000, (t1 - t0) / 150);
+  const points = [];
+  for (let t = t0; t <= t1 + 1; t += step) {
+    const s = skyAt(sat, observer, new Date(Math.min(t, t1)));
+    if (s) points.push({ az: s.az, el: s.el, visible: s.visible });
+  }
+  return points;
+}
+
+function updateSky(now, gmstRad) {
+  if (!skyBox.open) return;                        // folded away: skip the work
+  if (!observer) {
+    skyChart.draw({ message: 'Share your location, or type it in on the left, to see your sky.' });
+    skyNow.textContent = '';
+    return;
+  }
+  const sats = [];
+  for (const { info, view } of famous.values()) {
+    if (!view) continue;
+    const s = skyAt(view.sat, observer, now);
+    if (s && s.el > 0) sats.push({ label: info.label, color: info.color, az: s.az, el: s.el, focus: focus?.info === info, sunlit: s.sunlit, mag: s.mag, sunEl: s.sunEl });
+  }
+  let path = null;
+  const pass = focus && passToDraw(now);
+  if (pass) {
+    const key = `${focus.info.key}:${pass.rise.time.getTime()}`;
+    if (skyPath?.key !== key) skyPath = { key, points: samplePass(pass, focus.view.sat) };
+    path = { points: skyPath.points, color: focus.info.color, startTime: pass.visible?.start.time };
+  }
+  let starlinks = null;
+  if (starlink?.ready && starlink.points.visible && starlink.lit) {
+    const { azEl, index } = swarmInSky(starlink.positionAttr.array, observer, gmstRad, 0);
+    starlinks = { azEl, lit: index.map((i) => starlink.lit[i] === 1) };
+  }
+  skyChart.draw({ sun: sunLook(observer, now), path, sats, starlinks });
+
+  // One line in words about the satellite in focus.
+  if (!focus) { skyNow.textContent = ''; return; }
+  const label = focus.info.label;
+  const here = sats.find((s) => s.focus);
+  if (here) {
+    // Brightness only means something when it's lit and the sky is dark enough to see it.
+    const bright = here.mag != null && here.sunEl <= -6 ? `, magnitude ${fmtMag(here.mag)}` : '';
+    skyNow.textContent = `${label} now: ${compass(here.az).long}, ${Math.round(here.el)}° up, ${here.sunlit ? 'sunlit' : 'in Earth’s shadow'}${bright}`;
+    skyNow.style.color = '#' + focus.info.color.toString(16).padStart(6, '0');
+  } else {
+    skyNow.style.color = '';
+    skyNow.textContent = pass
+      ? `${label} is below your horizon. Next up at ${timeFmt.format(pass.rise.time)}, rising in the ${compass(pass.rise.az).long}.`
+      : `${label} is below your horizon.`;
+  }
+}
+
+// ---------------------------------------------------------------- time controls + HUD
+for (const button of document.querySelectorAll('#speed button')) {
+  button.addEventListener('click', () => {
+    const speed = Number(button.dataset.speed);
+    if (speed === 1) clock.live(); else clock.setSpeed(speed);
+    for (const b of document.querySelectorAll('#speed button')) b.classList.toggle('on', b === button);
+  });
+}
+
+const hud = {
+  time: document.getElementById('hud-time'),
+  gmst: document.getElementById('hud-gmst'),
+  subsolar: document.getElementById('hud-subsolar'),
+};
+const fmtLat = (d) => `${Math.abs(d).toFixed(1)}°${d >= 0 ? 'N' : 'S'}`;
+const fmtLon = (d) => `${Math.abs(d).toFixed(1)}°${d >= 0 ? 'E' : 'W'}`;
+let lastHud = 0;
+
+function updateHud(now, gmstRad) {
+  hud.time.textContent = now.toISOString().replace('T', ' ').slice(0, 19);
+  const gmstDeg = THREE.MathUtils.radToDeg(gmstRad);
+  hud.gmst.textContent = `${gmstDeg.toFixed(2)}°`;
+  // The sub-solar point: latitude = the Sun's declination; longitude = how far
+  // east of Greenwich the Sun's right ascension is (RA - GMST). Near 12:00 UTC
+  // it should be close to longitude 0.
+  const { ra, dec } = sunRaDec(now);
+  const lon = ((ra - gmstDeg + 540) % 360) - 180;
+  hud.subsolar.textContent = `${fmtLat(dec)}, ${fmtLon(lon)}`;
+
+  if (starlink?.ready) {
+    starlinkCount.textContent = `${nf.format(starlink.count)} Starlinks (${nf.format(starlink.litCount)} in sunlight)`;
+  }
+  if (focus) {
+    const sat = focus.view.sat;
+    const sp = sat.subpoint(now, gmstRad);
+    if (sp) {
+      focusCard.over.textContent = `${fmtLat(sp.lat)}, ${fmtLon(sp.lon)}`;
+      focusCard.alt.textContent = `${Math.round(sp.altKm).toLocaleString()} km`;
+      focusCard.speed.textContent = `${sp.speedKmS.toFixed(2)} km/s (${Math.round(sp.speedKmS * 3600).toLocaleString()} km/h)`;
+    } else {
+      focusCard.over.textContent = 'no position for this date';
+    }
+    // SGP4 is good to ~1 km at the epoch and drifts a few km a day after it.
+    const age = sat.dataAgeHours(now);
+    // (Some orbits are published for a moment slightly AHEAD: the epoch is then in the future.)
+    focusCard.age.textContent = age < 0 ? `for ${(-age).toFixed(1)} h from now`
+      : age < 48 ? `${age.toFixed(1)} h old` : `${(age / 24).toFixed(1)} days old (less accurate)`;
+  }
+}
+
+// ---------------------------------------------------------------- choose a location
+{
+  const fromUrl = parsePlace(new URLSearchParams(location.search).get('loc') ?? '');
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(LOCATION_KEY)); } catch { /* ignore */ }
+  if (fromUrl) setLocation(...fromUrl);
+  else if (saved && Number.isFinite(saved.lat)) setLocation(saved.lat, saved.lon);
+  else askBrowser();
+}
+
+// ---------------------------------------------------------------- frame loop
+let lastFrame = 0;
+function frame(t) {
+  const dt = Math.min((t - lastFrame) / 1000, 0.1);
+  lastFrame = t;
+  const now = clock.now();
+  const turn = gmst(now);
+  globe.update(turn, sunInScene(now));
+  for (const { view } of famous.values()) view?.update(now);
+  if (starlink) starlink.update(now);
+  if (picked) picked.view.update(now);
+  followFocus(dt, now);
+  if (t - lastHud > 250) { updateHud(now, turn); checkPasses(now); updateSky(now, turn); lastHud = t; }
+  controls.update();
+  renderer.render(scene, camera);
+  for (const { view } of famous.values()) view?.placeLabel(camera, innerWidth, innerHeight);
+  if (picked) picked.view.placeLabel(camera, innerWidth, innerHeight);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});

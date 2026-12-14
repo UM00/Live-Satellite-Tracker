@@ -1,0 +1,21 @@
+{
+  "name": "live-satellite-tracker",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "The ISS, Hubble and Starlink drawn where they are right now, with pass predictions for your location.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "satellite.js": "^7.2.0",
+    "three": "0.170.0"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0",
+    "vitest": "^3.0.0"
+  }
+}

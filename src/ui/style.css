@@ -1,0 +1,107 @@
+html, body { margin: 0; height: 100%; background: #000; color: #dfe6f0; overflow: hidden;
+  font: 13px/1.4 system-ui, "Segoe UI", sans-serif; }
+#view { position: fixed; inset: 0; }
+#view canvas { display: block; }
+
+#hud { position: fixed; top: 16px; left: 16px; padding: 12px 14px; min-width: 240px;
+  background: rgba(8, 12, 20, 0.72); border: 1px solid rgba(140, 170, 210, 0.18); border-radius: 8px;
+  backdrop-filter: blur(6px); }
+#hud h1 { margin: 0 0 8px; font-size: 14px; font-weight: 600; letter-spacing: 0.02em; }
+#hud dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 0 0 10px; }
+#hud dt { color: #8794a8; }
+#hud dd { margin: 0; font-variant-numeric: tabular-nums; }
+
+#speed { display: flex; gap: 4px; }
+#speed button { flex: 1; padding: 4px 6px; font: inherit; font-size: 12px; color: #c9d3e2; cursor: pointer;
+  background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(140, 170, 210, 0.22); border-radius: 4px; }
+#speed button:hover { background: rgba(255, 255, 255, 0.1); }
+#speed button.on { background: #2b5ea8; border-color: #3f7bd1; color: #fff; }
+
+#credit { position: fixed; right: 10px; bottom: 8px; font-size: 11px; color: #5d6878; }
+#credit a { color: #7d8a9c; }
+
+#hud h2 { margin: 12px 0 6px; font-size: 11px; font-weight: 600; text-transform: uppercase;
+  letter-spacing: 0.08em; color: #8794a8; }
+#hud button.wide { width: 100%; margin-bottom: 2px; padding: 5px; font: inherit; font-size: 12px; color: #c9d3e2;
+  cursor: pointer; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(140, 170, 210, 0.22); border-radius: 4px; }
+#hud button.wide:hover:not(:disabled) { background: rgba(255, 255, 255, 0.1); }
+#hud button.wide:disabled { opacity: 0.4; cursor: default; }
+#hud button.wide.on { background: #8a6a12; border-color: #ffd166; color: #fff; }
+
+#labels { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+.sat-label { position: absolute; left: 0; top: 0; font-size: 12px; font-weight: 600; color: #ffd166;
+  text-shadow: 0 0 4px #000, 0 0 2px #000; white-space: nowrap; }
+
+/* ---- location form */
+button.link { padding: 0; font: inherit; font-size: 11px; color: #7fa7e0; background: none; border: none;
+  cursor: pointer; text-decoration: underline; }
+#loc-form { display: flex; gap: 4px; margin: -4px 0 10px; }
+#loc-form input { flex: 1; min-width: 0; padding: 4px 6px; font: inherit; font-size: 12px; color: #dfe6f0;
+  background: rgba(0, 0, 0, 0.35); border: 1px solid rgba(140, 170, 210, 0.3); border-radius: 4px; }
+#loc-form button { padding: 4px 8px; font: inherit; font-size: 12px; color: #c9d3e2; cursor: pointer;
+  background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(140, 170, 210, 0.25); border-radius: 4px; }
+#loc-form input:invalid, #loc-form input.bad { border-color: #d0605e; }
+
+/* ---- passes panel (right) */
+#passes { position: fixed; top: 16px; right: 16px; width: 352px; max-height: calc(100vh - 56px); overflow-y: auto;
+  padding: 12px 14px; background: rgba(8, 12, 20, 0.72); border: 1px solid rgba(140, 170, 210, 0.18);
+  border-radius: 8px; backdrop-filter: blur(6px); box-sizing: border-box; }
+#passes h2 { margin: 0 0 8px; font-size: 11px; font-weight: 600; text-transform: uppercase;
+  letter-spacing: 0.08em; color: #8794a8; }
+#passes .headline { margin: 0 0 10px; font-size: 15px; line-height: 1.35; font-weight: 600; color: #ffd166; }
+#passes .headline.now { color: #7ee08a; }
+#passes .list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+#passes .list button { display: grid; grid-template-columns: 1fr auto; gap: 3px 8px; width: 100%; padding: 7px 9px; text-align: left; font: inherit;
+  color: #dfe6f0; cursor: pointer; background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(140, 170, 210, 0.16); border-radius: 6px; }
+#passes .list button:hover { background: rgba(255, 255, 255, 0.09); border-color: rgba(255, 209, 102, 0.5); }
+#passes .list li.now button { border-color: #7ee08a; background: rgba(126, 224, 138, 0.1); }
+#passes .when { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#passes .when b { font-variant-numeric: tabular-nums; }
+#passes .len { align-self: center; font-size: 11px; color: #8794a8; white-space: nowrap; }
+#passes .path { grid-column: 1 / -1; font-size: 11.5px; color: #a9b5c7; }
+#passes .path b { color: #dfe6f0; }
+#passes .note { margin: 10px 0 0; font-size: 11px; color: #6f7c90; }
+
+@media (max-width: 760px) {
+  #passes { top: auto; bottom: 30px; right: 8px; left: 8px; width: auto; max-height: 40vh; }
+}
+
+/* ---- Starlink */
+#hud label.toggle { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+#starlink-legend { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 2px; font-size: 11.5px; }
+#starlink-legend li { display: flex; align-items: center; gap: 6px; color: #a9b5c7; }
+#starlink-legend .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+#starlink-legend .n { margin-left: auto; font-variant-numeric: tabular-nums; color: #8794a8; }
+#hud .hint { margin: 8px 0 0; font-size: 11px; color: #6f7c90; max-width: 260px; }
+#hud .hint b { color: #dfe6f0; }
+#tooltip { position: fixed; left: 0; top: 0; padding: 3px 7px; font-size: 12px; pointer-events: none; white-space: nowrap;
+  background: rgba(8, 12, 20, 0.85); border: 1px solid rgba(140, 170, 210, 0.3); border-radius: 4px; color: #dfe6f0; }
+#hud { max-height: calc(100vh - 56px); overflow-y: auto; box-sizing: border-box; }
+
+/* ---- famous satellites */
+#famous-list { list-style: none; margin: 0 0 8px; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 3px; }
+#famous-list button { display: flex; align-items: center; gap: 6px; width: 100%; padding: 3px 6px; font: inherit;
+  font-size: 12px; color: #c9d3e2; text-align: left; cursor: pointer; background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(140, 170, 210, 0.14); border-radius: 4px; }
+#famous-list button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.09); }
+#famous-list button:disabled { opacity: 0.4; cursor: default; }
+#famous-list button.on { border-color: currentColor; background: rgba(255, 255, 255, 0.1); color: #fff; }
+#famous-list .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+#focus-card { padding: 8px 10px; margin-bottom: 4px; background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(140, 170, 210, 0.14); border-radius: 6px; }
+#focus-card h3 { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
+#focus-card .about { margin: 0 0 8px; font-size: 11.5px; line-height: 1.4; color: #a9b5c7; max-width: 250px; }
+#focus-card dl { margin-bottom: 8px; }
+.sat-label.focus { font-size: 13px; }
+
+/* ---- sky chart */
+#sky { margin: 0 0 12px; }
+#sky summary { cursor: pointer; margin-bottom: 6px; font-size: 11px; font-weight: 600; text-transform: uppercase;
+  letter-spacing: 0.08em; color: #8794a8; }
+#sky-canvas { display: block; width: 100%; aspect-ratio: 1; margin: 0 auto; }
+#sky .sky-now { margin: 4px 0 2px; font-size: 13px; font-weight: 600; color: #dfe6f0; text-align: center; min-height: 1.3em; }
+#sky .sky-key { margin: 4px 0 0; font-size: 10.5px; line-height: 1.4; color: #6f7c90; }
+#sky .sky-key b { color: #a9b5c7; font-weight: 600; }
+#passes .mag { color: #a9b5c7; font-variant-numeric: tabular-nums; }
+#passes .mag.bright { color: #ffd166; font-weight: 600; }
