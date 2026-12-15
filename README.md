@@ -40,7 +40,14 @@ time starves the Web Worker, and the Starlink dots never appear.
 | `src/scene/satelliteView.js` | Draws a satellite: glowing dot, name, one orbit ahead |
 | `src/orbit/passes.js` | Your sky: azimuth/elevation, Sun height, Earth's shadow; finds passes and when they're visible |
 | `src/orbit/brightness.js` | How bright a pass looks: standard magnitude + distance + phase angle (±1 mag) |
-| `src/ui/skyChart.js` | "Your sky now": a round chart held overhead (N up, E left) with the Sun, the pass path, satellites and Starlinks above you |
+| `src/ui/skyChart.js` | "Your sky now": a round chart held overhead (N up, E left) with the stars, figures, Moon, planets, Sun, the pass path, satellites and Starlinks; hover to name anything |
+| `src/astro/nightSky.js` | Stars, constellation figures, Moon and planets in your sky; "right by Vega" / "through the Big Dipper" landmarks for passes |
+| `src/astro/constellations.js` | The 88 constellation names, stick figures (by Bayer letter) and traditional star names |
+| `src/astro/precession.js` | Year-2000 catalogue positions → today's equator (IAU 1976 precession; ~0.37° by 2026) |
+| `src/astro/moon.js` | The Moon (Astronomical Almanac low-precision formula, ~0.2°), its phase; parallax from your spot |
+| `src/astro/planets.js` | Mercury to Saturn from JPL's Keplerian elements (Standish), with light time and magnitudes |
+| `src/data/stars.json` | 5,080 stars to magnitude 6 from the Yale Bright Star Catalogue; made by `scripts/build-stars.mjs` |
+| `src/scene/stars.js` | The real stars behind the globe (fixed in the ECI frame, so they never move) |
 | `src/ui/passesPanel.js` | "Tonight at 19:42, look north-west": the passes in words |
 | `src/orbit/famous.js` | The named satellites: ISS, Tiangong, Hubble, Chandra, Landsat 9, Terra, GPS III-1, GOES-18, Vanguard 1 |
 | `src/orbit/starlink.js` | Starlink shells (by tilt and height); height from mean motion (Kepler's third law) |
@@ -51,6 +58,9 @@ The scene is the **inertial (ECI) frame**: the axes stay fixed against the stars
 mesh turns. SGP4 gives satellite positions in this frame, so they can go into the scene directly.
 
 Earth textures: Solar System Scope (CC BY 4.0), as in the Solar System Simulator.
+Stars: the Yale Bright Star Catalogue, 5th edition (Hoffleit & Warren, catalogue V/50 at CDS VizieR),
+converted from the Solar System Simulator's download with
+`node scripts/build-stars.mjs "../Solar System Simulator/data/sky/bright_stars.json"`.
 
 ## Roadmap
 
@@ -61,3 +71,4 @@ Earth textures: Solar System Scope (CC BY 4.0), as in the Solar System Simulator
 5. ~~Famous satellites, each with its own passes; high orbits viewed from above their plane~~
 6. ~~Sky view from your location~~ (Sun direction within 0.05° of Skyfield)
 7. ~~Brightness estimate for each pass~~ (phase angle within 0.02° of Skyfield)
+8. ~~Stars, constellations, Moon and planets in the sky chart~~ (stars within 0.01°, planets 0.08°, Moon 0.2° of Skyfield)

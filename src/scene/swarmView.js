@@ -113,7 +113,7 @@ function behindEarth(eye, point) {
 }
 
 // A round dot (points are squares by default).
-function dotTexture() {
+export function dotTexture() {
   const size = 32, c = document.createElement('canvas');
   c.width = c.height = size;
   const g = c.getContext('2d');

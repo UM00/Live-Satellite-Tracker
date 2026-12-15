@@ -93,7 +93,8 @@ export class PassesPanel {
     } else {
       const b = v.brightest;
       const bright = b ? ` ${capital(describeMagnitude(b.mag))} (magnitude ${fmtMag(b.mag)}).` : '';
-      this.headline.textContent = `${dayWords(v.start.time, now, v.dawn)} at ${this.timeFmt.format(v.start.time)}, look ${compass(v.start.az).long}.${bright}`;
+      const near = v.startNear ? `, ${v.startNear}` : '';
+      this.headline.textContent = `${dayWords(v.start.time, now, v.dawn)} at ${this.timeFmt.format(v.start.time)}, look ${compass(v.start.az).long}${near}.${bright}`;
     }
     for (const li of this.list.children) li.classList.toggle('now', li.pass === next && isNow);
   }
@@ -112,7 +113,8 @@ export class PassesPanel {
           appears <b>${compass(v.start.az).short}</b>
           → highest <b>${compass(v.top.az).short}</b>
           → <span title="${WHY_IT_ENDS[v.endReason].title}">${WHY_IT_ENDS[v.endReason].word}</span> <b>${compass(v.end.az).short}</b>
-        </span>
+        </span>${v.topNear ? `
+        <span class="near">at its highest: ${v.topNear}</span>` : ''}
       </button>`;
     li.querySelector('button').addEventListener('click', () => this.onPick(pass));
     li.querySelector('button').title = `Jump to this pass and follow ${this.satName}`;

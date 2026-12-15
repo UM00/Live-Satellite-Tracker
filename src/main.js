@@ -13,6 +13,7 @@ import { Satellite } from './orbit/satellite.js';
 import { SatelliteView } from './scene/satelliteView.js';
 import { compass, findPasses, makeObserver, skyAt, sunLook, swarmInSky } from './orbit/passes.js';
 import { SkyChart } from './ui/skyChart.js';
+import { landmarkNear, nightSky } from './astro/nightSky.js';
 import { fmtMag } from './orbit/brightness.js';
 import { FAMOUS } from './orbit/famous.js';
 import { PassesPanel } from './ui/passesPanel.js';
@@ -37,7 +38,7 @@ controls.enablePan = false;
 controls.minDistance = 1.15;   // just above the clouds
 controls.maxDistance = 70;     // geostationary orbit is at 6.6 Earth radii; Chandra reaches 22
 
-scene.add(starfield());
+scene.add(starfield(new Date()));
 const globe = new Globe(scene, `${import.meta.env.BASE_URL}textures/`);
 const clock = new SimClock();
 
@@ -270,6 +271,13 @@ function refreshPasses(now) {
   // Search from 20 min back, so a pass already under way is listed with its real start.
   const passes = findPasses(sat, observer, new Date(now.getTime() - 20 * 60 * 1000), PASS_DAYS * 24)
     .filter((p) => p.set.time > now);
+  // Something to find each pass by: what's near where it appears, and near its highest point.
+  for (const p of passes) {
+    const v = p.visible;
+    if (!v) continue;
+    v.startNear = landmarkNear(nightSky(observer, v.start.time, { starLimit: 2.6 }), v.start);
+    v.topNear = landmarkNear(nightSky(observer, v.top.time, { starLimit: 2.6 }), v.top);
+  }
   passWindow = { from: now.getTime(), until: passes.length ? passes[0].set.time.getTime() : now.getTime() + 6 * 3600e3 };
   // A geostationary satellite never rises or sets: it's always up, or never.
   const sky = skyAt(sat, observer, now);
@@ -380,6 +388,20 @@ const skyNow = document.getElementById('sky-now');
 let skyPath = null;                  // { key, points, ... }: the drawn pass, kept until the pass changes
 const timeFmt = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
 
+// Hover over the chart to name what's there.
+const skyCanvas = document.getElementById('sky-canvas');
+skyCanvas.addEventListener('pointermove', (e) => {
+  const box = skyCanvas.getBoundingClientRect();
+  const text = skyChart.hitTest(e.clientX - box.left, e.clientY - box.top);
+  tooltip.hidden = !text;
+  if (text) {
+    tooltip.textContent = text;
+    // Keep it on screen: the chart is at the right edge, so show the tip to the left of the pointer.
+    tooltip.style.transform = `translate(calc(${e.clientX - 12}px - 100%), ${e.clientY + 12}px)`;
+  }
+});
+skyCanvas.addEventListener('pointerleave', () => { tooltip.hidden = true; });
+
 // The pass to draw: the one happening now, else the next one you can see, else the next one at all.
 function passToDraw(now) {
   const passes = passesPanel.passes ?? [];
@@ -425,7 +447,7 @@ function updateSky(now, gmstRad) {
     const { azEl, index } = swarmInSky(starlink.positionAttr.array, observer, gmstRad, 0);
     starlinks = { azEl, lit: index.map((i) => starlink.lit[i] === 1) };
   }
-  skyChart.draw({ sun: sunLook(observer, now), path, sats, starlinks });
+  skyChart.draw({ sun: sunLook(observer, now), path, sats, starlinks, night: nightSky(observer, now, { starLimit: 5 }) });
 
   // One line in words about the satellite in focus.
   if (!focus) { skyNow.textContent = ''; return; }

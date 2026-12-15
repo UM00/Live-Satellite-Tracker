@@ -11,7 +11,11 @@
 // from overhead (90 deg) to the horizon (0 deg), and the direction from the
 // centre is its compass bearing (azimuth).
 
+import { STARS, starLabel } from '../astro/nightSky.js';
+import { CONSTELLATION_NAMES, FIGURE_LABELS } from '../astro/constellations.js';
+
 const DEG = Math.PI / 180;
+const capitalise = (s) => s[0].toUpperCase() + s.slice(1);
 
 /** Sky (azimuth, elevation in degrees) -> chart position relative to the centre, for a chart of this radius. */
 export function skyToChart(az, el, radius) {
@@ -36,6 +40,38 @@ export function skyColor(sunEl) {
 
 const hex = (c) => `#${c.toString(16).padStart(6, '0')}`;
 
+// The faintest star you can see, by how far the Sun is below the horizon.
+// Roughly: Venus alone just after sunset, the brightest stars by the end of
+// civil twilight (-6), most of the figures by -12, and the full count by
+// -18. We stop at 5, a suburban sky; a really dark site reaches 6.5.
+const LIMIT = [[0, -4], [-3, -0.5], [-6, 1.5], [-9, 3], [-12, 4.2], [-18, 5]];
+export function limitingMagnitude(sunEl) {
+  if (sunEl >= LIMIT[0][0]) return LIMIT[0][1];
+  for (let i = 1; i < LIMIT.length; i++) {
+    const [e1, m1] = LIMIT[i - 1], [e2, m2] = LIMIT[i];
+    if (sunEl >= e2) return m2 + ((m1 - m2) * (sunEl - e2)) / (e1 - e2);
+  }
+  return LIMIT.at(-1)[1];
+}
+
+// A star's colour from B-V (how much fainter it is in blue light than in
+// yellow): hot blue-white stars ~-0.2, the Sun 0.65, cool red-orange 1.6.
+const STAR_COLOURS = [[-0.3, [165, 190, 255]], [0, [215, 225, 255]], [0.6, [255, 246, 228]], [1.0, [255, 222, 175]], [1.6, [255, 185, 130]]];
+export function starColor(bv) {
+  if (bv <= STAR_COLOURS[0][0]) return STAR_COLOURS[0][1];
+  for (let i = 1; i < STAR_COLOURS.length; i++) {
+    const [b1, c1] = STAR_COLOURS[i - 1], [b2, c2] = STAR_COLOURS[i];
+    if (bv <= b2) return c1.map((v, k) => Math.round(v + ((c2[k] - v) * (bv - b1)) / (b2 - b1)));
+  }
+  return STAR_COLOURS.at(-1)[1];
+}
+
+/** Dot radius in px for a magnitude: Sirius ~3.3, a magnitude-5 star 0.5. */
+export const dotRadius = (mag) => Math.max(0.5, 2.6 - 0.45 * mag);
+
+const PLANET_COLOURS = { Mercury: '#d8d2c8', Venus: '#fff6d8', Mars: '#ff9c70', Jupiter: '#ffe6bd', Saturn: '#efd9a0' };
+const signed = (m) => (m < 0 ? `−${(-m).toFixed(1)}` : `+${m.toFixed(1)}`);
+
 export class SkyChart {
   constructor(canvas) {
     this.canvas = canvas;
@@ -53,10 +89,13 @@ export class SkyChart {
    * @param {{points: {az,el,visible}[], color: number, startTime?: Date}} [sky.path]  the focused satellite's pass
    * @param {{label,color,az,el,focus}[]} sky.sats   satellites above the horizon now
    * @param {{azEl: number[], lit: boolean[]}} [sky.starlinks]
+   * @param {object} [sky.night]   stars, figure lines, Moon and planets (nightSky.js)
    * @param {string} [sky.message]   shown instead (e.g. no location yet)
    */
   draw(sky) {
     const g = this.ctx, S = this.size, c = S / 2, R = S / 2 - 18;
+    this.hits = [];                                 // what's drawn where, for hover (hitTest)
+    this.centre = c;
     g.clearRect(0, 0, S, S);
     g.save();
     g.translate(c, c);
@@ -68,6 +107,9 @@ export class SkyChart {
     g.strokeStyle = 'rgba(160,185,220,0.55)'; g.lineWidth = 1.2; g.stroke();
     if (sky.message) { this.centreText(sky.message, R); g.restore(); return; }
 
+    // Stars and figures first, so everything else draws on top of them.
+    if (sky.night) this.drawStars(sky.night, sky.sun.el, R);
+
     // Rings at 30 and 60 deg, the dashed "too low" ring at 10 deg, and N-S / E-W lines.
     g.strokeStyle = 'rgba(160,185,220,0.18)'; g.lineWidth = 1;
     for (const el of [30, 60]) { g.beginPath(); g.arc(0, 0, (R * (90 - el)) / 90, 0, 2 * Math.PI); g.stroke(); }
@@ -75,8 +117,11 @@ export class SkyChart {
     g.setLineDash([3, 4]); g.strokeStyle = 'rgba(160,185,220,0.3)';
     g.beginPath(); g.arc(0, 0, (R * 80) / 90, 0, 2 * Math.PI); g.stroke();
     g.setLineDash([]);
-    g.fillStyle = 'rgba(200,215,235,0.45)'; g.font = '9px system-ui, sans-serif'; g.textAlign = 'left';
-    g.fillText('30°', 3, (-R * 60) / 90 - 2); g.fillText('60°', 3, (-R * 30) / 90 - 2);
+    // Ring labels only by day: at night they'd collide with the star and figure names.
+    if (!sky.night || limitingMagnitude(sky.sun.el) < -1.5) {
+      g.fillStyle = 'rgba(200,215,235,0.45)'; g.font = '9px system-ui, sans-serif'; g.textAlign = 'left';
+      g.fillText('30°', 3, (-R * 60) / 90 - 2); g.fillText('60°', 3, (-R * 30) / 90 - 2);
+    }
 
     // Compass letters just outside the horizon (E on the left: we're looking up).
     g.fillStyle = '#c9d3e2'; g.font = '600 11px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
@@ -100,7 +145,11 @@ export class SkyChart {
       const p = skyToChart(sky.sun.az, Math.max(sky.sun.el, 0), R);
       g.beginPath(); g.arc(p.x, p.y, 7, 0, 2 * Math.PI);
       g.fillStyle = '#ffe066'; g.shadowColor = '#ffd43b'; g.shadowBlur = 14; g.fill(); g.shadowBlur = 0;
+      this.hit(p, 8, 'The Sun');
     }
+
+    // The Moon and planets: in front of the stars, behind the satellites.
+    if (sky.night) this.drawMoonAndPlanets(sky.night, sky.sun.el, R);
 
     // The focused satellite's pass: solid where you could see it, dashed where
     // it's above you but in Earth's shadow or in a bright sky.
@@ -115,7 +164,111 @@ export class SkyChart {
       g.font = `${s.focus ? '600 ' : ''}11px system-ui, sans-serif`; g.textAlign = 'left'; g.textBaseline = 'middle';
       g.fillStyle = hex(s.color);
       g.fillText(s.label, p.x + 8, p.y);
+      const how = s.mag != null && s.sunEl <= -6 ? `magnitude ${signed(s.mag)}` : s.sunlit ? 'sunlit' : 'in Earth’s shadow';
+      this.hit(p, 7, `${s.label}: ${how}, ${Math.round(s.el)}° up`, 2);
     }
+    g.restore();
+  }
+
+  // Remember something drawn, for hover. priority: satellites over planets over stars.
+  hit(p, r, text, priority = 0) { this.hits.push({ x: p.x + this.centre, y: p.y + this.centre, r, text, priority }); }
+
+  /** What's under a point (CSS px from the canvas's top-left corner), as words; null if nothing. */
+  hitTest(x, y) {
+    let best = null;
+    for (const h of this.hits ?? []) {
+      const d = Math.hypot(h.x - x, h.y - y);
+      if (d > h.r + 3) continue;
+      if (!best || h.priority > best.priority || (h.priority === best.priority && d < best.d)) best = { ...h, d };
+    }
+    return best?.text ?? null;
+  }
+
+  drawStars(night, sunEl, R) {
+    const g = this.ctx, limit = limitingMagnitude(sunEl);
+    if (limit < -1.5) return;                               // daylight: no stars
+    g.save();
+    g.beginPath(); g.arc(0, 0, R, 0, 2 * Math.PI); g.clip();  // figure lines stop at the horizon
+
+    // Figure lines fade in through nautical twilight, once their stars show.
+    const lineAlpha = Math.min(0.32, Math.max(0, (limit - 2) / 2.2) * 0.32);
+    if (lineAlpha > 0) {
+      g.strokeStyle = `rgba(120,165,230,${lineAlpha})`; g.lineWidth = 1;
+      g.beginPath();
+      for (const l of night.lines) {
+        const a = skyToChart(l.a.az, l.a.el, R), b = skyToChart(l.b.az, l.b.el, R);
+        g.moveTo(a.x, a.y); g.lineTo(b.x, b.y);
+      }
+      g.stroke();
+      // Each figure's name, at the middle of its stars that are up.
+      g.font = '9px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillStyle = `rgba(140,175,230,${lineAlpha * 1.8})`;
+      const byCon = new Map();
+      for (const l of night.lines) for (const p of [l.a, l.b]) if (p.el > 12) (byCon.get(l.con) ?? byCon.set(l.con, []).get(l.con)).push(p);
+      for (const [con, pts] of byCon) {
+        const xy = pts.map((p) => skyToChart(p.az, p.el, R));
+        const x = xy.reduce((s, p) => s + p.x, 0) / xy.length, y = xy.reduce((s, p) => s + p.y, 0) / xy.length;
+        g.fillText(FIGURE_LABELS[con] ?? CONSTELLATION_NAMES[con], x, y + 9);
+      }
+    }
+
+    // The stars: size by brightness, colour by temperature, fading in at the limit.
+    for (const s of night.stars) {
+      const star = STARS[s.i];
+      if (star.mag > limit) continue;
+      const p = skyToChart(s.az, s.el, R);
+      const [r, gr, b] = starColor(star.bv);
+      const alpha = Math.min(1, 0.35 + (limit - star.mag) * 0.45);
+      g.fillStyle = `rgba(${r},${gr},${b},${alpha})`;
+      g.beginPath(); g.arc(p.x, p.y, dotRadius(star.mag), 0, 2 * Math.PI); g.fill();
+      if (star.mag <= 3.5) this.hit(p, dotRadius(star.mag), `${capitalise(starLabel(star))} · magnitude ${signed(star.mag)}`);
+      // The brightest few get their names.
+      if (star.mag <= 1.0 && star.name) {
+        g.font = '9px system-ui, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle';
+        g.fillStyle = `rgba(200,212,232,${alpha * 0.7})`;
+        g.fillText(star.name.replace(/ \(.*\)$/, ''), p.x + 4, p.y + 1);
+      }
+    }
+    g.restore();
+  }
+
+  drawMoonAndPlanets(night, sunEl, R) {
+    const g = this.ctx, limit = limitingMagnitude(sunEl);
+    for (const pl of night.planets) {
+      if (pl.el <= 0 || pl.magnitude > limit + 0.5) continue;
+      const p = skyToChart(pl.az, pl.el, R);
+      g.beginPath(); g.arc(p.x, p.y, Math.max(1.6, dotRadius(pl.magnitude)), 0, 2 * Math.PI);
+      g.fillStyle = PLANET_COLOURS[pl.name]; g.fill();
+      g.font = '600 9.5px system-ui, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle';
+      g.fillStyle = PLANET_COLOURS[pl.name];
+      g.fillText(pl.name, p.x + 5, p.y + 1);
+      this.hit(p, 5, `${pl.name} (a planet) · magnitude ${signed(pl.magnitude)}`, 1);
+    }
+    const m = night.moon;
+    if (m.el > -0.3) {
+      const p = skyToChart(m.az, Math.max(m.el, 0), R);
+      const sun = skyToChart(m.toSun.az, m.toSun.el, R);    // a point just off the Moon, toward the Sun
+      this.drawMoon(p, Math.atan2(sun.y - p.y, sun.x - p.x), m.phaseAngle, 6.5);
+      this.hit(p, 8, `The Moon: ${m.phase}, ${Math.round(m.lit * 100)}% lit`, 1);
+    }
+  }
+
+  // The Moon with its lit part facing the Sun. Turn so the Sun is along +x;
+  // then the lit shape is the right half-disc, plus or minus a half-ellipse:
+  // the terminator, which is a half-circle seen at an angle, so an ellipse
+  // whose width is cos(phase angle) of the radius.
+  drawMoon(p, towardSun, phaseAngleDeg, r) {
+    const g = this.ctx, k = Math.cos(phaseAngleDeg * DEG);
+    g.save();
+    g.translate(p.x, p.y); g.rotate(towardSun);
+    g.beginPath(); g.arc(0, 0, r, 0, 2 * Math.PI);
+    g.fillStyle = 'rgba(70,78,95,0.9)'; g.fill();               // the dark part, faintly
+    g.beginPath();
+    g.arc(0, 0, r, -Math.PI / 2, Math.PI / 2, false);           // sunward half: top -> right -> bottom
+    // Back to the top along the terminator: through the far side if more than half is lit
+    // (gibbous), through the near side if less (crescent).
+    g.ellipse(0, 0, Math.abs(k) * r, r, 0, Math.PI / 2, -Math.PI / 2, k < 0);
+    g.fillStyle = '#f1efe6'; g.shadowColor = 'rgba(240,238,225,0.6)'; g.shadowBlur = 6; g.fill();
     g.restore();
   }
 
