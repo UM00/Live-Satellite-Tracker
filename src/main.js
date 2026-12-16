@@ -17,6 +17,8 @@ import { landmarkNear, nightSky } from './astro/nightSky.js';
 import { fmtMag } from './orbit/brightness.js';
 import { FAMOUS } from './orbit/famous.js';
 import { PassesPanel } from './ui/passesPanel.js';
+import { TransitsPanel } from './ui/transitsPanel.js';
+import { findTransits } from './orbit/transits.js';
 import { SwarmView } from './scene/swarmView.js';
 import { SHELLS, meanAltitudeKm, shellOf } from './orbit/starlink.js';
 
@@ -86,6 +88,7 @@ function setLocation(lat, lon, { save = false } = {}) {
   hudYou.textContent = fmtPlace(lat, lon);
   locInput.value = `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
   refreshPasses(clock.now());
+  transitWindow = null;                            // re-plan transits for the new place
 }
 
 // "51.48, -0.01" -> [51.48, -0.01], or null if it isn't a place on Earth.
@@ -201,6 +204,8 @@ function setFocus(key) {
   passesPanel.setSatellite(info.label, info.nakedEye);
   passWindow = null;                               // re-plan passes for this satellite
   checkPasses(clock.now());
+  transitsPanel.setSatellite(info.label);
+  transitWindow = null;
 }
 
 // "Follow" has two styles, depending on the orbit:
@@ -297,6 +302,41 @@ function checkPasses(now) {
   if (!passWindow || t < passWindow.from - 1000 || t > passWindow.until) refreshPasses(now);
   else passesPanel.tick(now);
 }
+
+// ---------------------------------------------------------------- crossing the Sun or Moon
+// When the satellite passes in front of the Sun or Moon, seen from within a
+// chosen distance of you (transits.js). ~0.1 s of work, so only while open.
+const TRANSIT_DAYS = 10;
+const LOW_ORBIT_MINUTES = 130;       // the ISS's is 93; above ~2,000 km a satellite is too small to see on the disc
+const transitsBox = document.getElementById('transits');
+const transitsPanel = new TransitsPanel(transitsBox);
+const transitKm = document.getElementById('tr-km');
+let transitWindow = null;            // { from, until }: like passWindow
+
+function refreshTransits(now) {
+  if (!focus) return;
+  const sat = focus.view.sat;
+  transitWindow = { from: now.getTime(), until: now.getTime() + 6 * 3600e3 };
+  if (!observer) { transitsPanel.message('Share your location, or type it in on the left, to find crossings near you.'); return; }
+  if (sat.periodMinutes > LOW_ORBIT_MINUTES) {
+    transitsPanel.message(`${focus.info.label} is too far away to see against the Sun or Moon: only satellites in low orbit, like the ISS, are big and close enough.`);
+    return;
+  }
+  const maxKm = Number(transitKm.value);
+  const transits = findTransits(sat, observer, now, TRANSIT_DAYS, { maxKm });
+  // Re-plan just after the next one, so the list moves on.
+  const next = transits.find((t) => t.time > now);
+  if (next) transitWindow.until = Math.min(transitWindow.until, next.time.getTime() + 5000);
+  transitsPanel.show(transits, { maxKm, days: TRANSIT_DAYS, dataAgeHours: sat.dataAgeHours(now), now });
+}
+
+function checkTransits(now) {
+  if (!transitsBox.open) return;
+  const t = now.getTime();
+  if (!transitWindow || t < transitWindow.from - 1000 || t > transitWindow.until) refreshTransits(now);
+}
+transitKm.addEventListener('change', () => { transitWindow = null; checkTransits(clock.now()); });
+transitsBox.addEventListener('toggle', () => checkTransits(clock.now()));
 
 // ---------------------------------------------------------------- Starlink
 // The whole constellation: ~11,000 satellites, positions computed in a worker
@@ -538,7 +578,7 @@ function frame(t) {
   if (starlink) starlink.update(now);
   if (picked) picked.view.update(now);
   followFocus(dt, now);
-  if (t - lastHud > 250) { updateHud(now, turn); checkPasses(now); updateSky(now, turn); lastHud = t; }
+  if (t - lastHud > 250) { updateHud(now, turn); checkPasses(now); checkTransits(now); updateSky(now, turn); lastHud = t; }
   controls.update();
   renderer.render(scene, camera);
   for (const { view } of famous.values()) view?.placeLabel(camera, innerWidth, innerHeight);

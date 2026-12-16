@@ -30,7 +30,7 @@ time starves the Web Worker, and the Starlink dots never appear.
 | File | What it does |
 |---|---|
 | `src/astro/sidereal.js` | GMST: how far Earth has turned (ported from the Solar System Simulator) |
-| `src/astro/sun.js` | The Sun's direction (Astronomical Almanac low-precision formula, ~0.01°) |
+| `src/astro/sun.js` | The Sun's direction (Meeus ch. 25 with aberration and nutation, ~0.006°, TEME frame) |
 | `src/astro/frames.js` | ECI / ECEF / scene axes, and latitude-longitude → ECEF |
 | `src/scene/globe.js` | Earth: day map, city lights, clouds, air; turned by GMST |
 | `src/scene/looks.js` | Night-lights and atmosphere shaders (from the Solar System Simulator) |
@@ -44,7 +44,10 @@ time starves the Web Worker, and the Starlink dots never appear.
 | `src/astro/nightSky.js` | Stars, constellation figures, Moon and planets in your sky; "right by Vega" / "through the Big Dipper" landmarks for passes |
 | `src/astro/constellations.js` | The 88 constellation names, stick figures (by Bayer letter) and traditional star names |
 | `src/astro/precession.js` | Year-2000 catalogue positions → today's equator (IAU 1976 precession; ~0.37° by 2026) |
-| `src/astro/moon.js` | The Moon (Astronomical Almanac low-precision formula, ~0.2°), its phase; parallax from your spot |
+| `src/astro/moon.js` | The Moon (Meeus ch. 47, ELP-2000/82 series, ~3″ in SGP4's TEME frame), its phase; parallax from your spot |
+| `src/astro/nutation.js` | Nutation, the TEME frame and Terrestrial Time: the small corrections a transit needs |
+| `src/orbit/transits.js` | ISS crossing the Sun or Moon: the centre line on the ground, strip width, duration, where to go |
+| `src/ui/transitsPanel.js` | The crossings list, a telescope view of the disc, and a map of the strip (no map tiles: nothing leaves the browser) |
 | `src/astro/planets.js` | Mercury to Saturn from JPL's Keplerian elements (Standish), with light time and magnitudes |
 | `src/data/stars.json` | 5,080 stars to magnitude 6 from the Yale Bright Star Catalogue; made by `scripts/build-stars.mjs` |
 | `src/scene/stars.js` | The real stars behind the globe (fixed in the ECI frame, so they never move) |
@@ -72,3 +75,5 @@ converted from the Solar System Simulator's download with
 6. ~~Sky view from your location~~ (Sun direction within 0.05° of Skyfield)
 7. ~~Brightness estimate for each pass~~ (phase angle within 0.02° of Skyfield)
 8. ~~Stars, constellations, Moon and planets in the sky chart~~ (stars within 0.01°, planets 0.08°, Moon 0.2° of Skyfield)
+9. ~~ISS crossing the Sun or Moon, and where to go to see it~~ (Skyfield: ISS within 6″ of the disc's centre on our
+   centre line, durations within 0.01 s, strip edges within 0.3% of the disc's radius)

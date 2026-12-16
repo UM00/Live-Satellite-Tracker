@@ -66,6 +66,21 @@
       <p class="headline">Waiting for your location…</p>
       <ol class="list"></ol>
       <p class="note"></p>
+      <details id="transits" open>
+        <summary><span class="tr-title">ISS in front of the Sun or Moon</span></summary>
+        <p class="tr-controls">Centre line within
+          <select id="tr-km" aria-label="How far you would travel">
+            <option value="25">25</option><option value="50" selected>50</option><option value="100">100</option><option value="200">200</option>
+          </select> km of you, next 10 days</p>
+        <p class="tr-headline"></p>
+        <ol class="tr-list"></ol>
+        <div class="tr-detail" hidden>
+          <canvas class="tr-view" aria-label="The crossing as seen through a telescope from the centre line"></canvas>
+          <canvas class="tr-map" aria-label="Map: you, the strip where the crossing is visible, and the way to it"></canvas>
+          <p class="tr-text"></p>
+        </div>
+        <p class="note tr-note"></p>
+      </details>
     </aside>
 
     <footer id="credit">Earth maps: <a href="https://www.solarsystemscope.com/textures/" target="_blank" rel="noopener">Solar System Scope</a> (CC BY 4.0) · Stars: Yale Bright Star Catalogue</footer>

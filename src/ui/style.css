@@ -62,6 +62,35 @@ button.link { padding: 0; font: inherit; font-size: 11px; color: #7fa7e0; backgr
 #passes .path { grid-column: 1 / -1; font-size: 11.5px; color: #a9b5c7; }
 #passes .path b { color: #dfe6f0; }
 #passes .near { grid-column: 1 / -1; font-size: 11px; color: #8fa6c8; }
+
+/* ISS in front of the Sun or Moon */
+#transits { margin-top: 14px; padding-top: 10px; border-top: 1px solid rgba(140, 170, 210, 0.18); }
+#transits summary { cursor: pointer; margin-bottom: 6px; font-size: 11px; font-weight: 600; text-transform: uppercase;
+  letter-spacing: 0.08em; color: #8794a8; }
+#transits .tr-controls { margin: 0 0 8px; font-size: 12px; color: #a9b5c7; }
+#transits select { font: inherit; color: #dfe6f0; background: #121a28; border: 1px solid rgba(140, 170, 210, 0.3); border-radius: 4px; }
+#transits .tr-headline { margin: 0 0 8px; font-size: 14px; line-height: 1.35; font-weight: 600; color: #ffd166; }
+#transits .tr-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+#transits .tr-list button { display: grid; grid-template-columns: 1fr auto; gap: 3px 8px; width: 100%; padding: 7px 9px; text-align: left;
+  font: inherit; color: #dfe6f0; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(140, 170, 210, 0.18); border-radius: 6px; cursor: pointer; }
+#transits .tr-list button:hover { background: rgba(255, 255, 255, 0.09); border-color: rgba(255, 179, 71, 0.5); }
+#transits .tr-list li.picked button { border-color: #ffb347; background: rgba(255, 179, 71, 0.08); }
+#transits .when { font-size: 13px; white-space: nowrap; }
+#transits .len { align-self: center; font-size: 11px; color: #8794a8; white-space: nowrap; }
+#transits .path { grid-column: 1 / -1; font-size: 11.5px; color: #a9b5c7; }
+#transits .path b { color: #dfe6f0; }
+#transits .path b.here { color: #7ee08a; }
+#transits .body { display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 50%; vertical-align: 0; }
+#transits .body.sun { background: #ffb347; }
+#transits .body.moon { background: #d9dbe2; }
+#transits .tr-detail { margin-top: 10px; }
+#transits canvas { display: block; width: 100%; border-radius: 6px; }
+#transits .tr-view { height: 190px; margin-bottom: 6px; }
+#transits .tr-map { height: 230px; }
+#transits .tr-text { margin: 8px 0 0; font-size: 12px; line-height: 1.45; color: #c3cdda; }
+#transits .tr-text b { color: #fff; }
+#transits .tr-text b.warn { display: block; margin-top: 6px; color: #ff9b7a; }
+#transits .tr-note { margin-top: 8px; }
 #passes .note { margin: 10px 0 0; font-size: 11px; color: #6f7c90; }
 
 @media (max-width: 760px) {
