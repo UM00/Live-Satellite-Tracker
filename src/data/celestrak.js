@@ -32,7 +32,7 @@ const CACHE_NAME = 'celestrak-v1';
  * @returns {Promise<{records: object[], fetchedAt: Date, fromCache: boolean, stale: boolean}>}
  */
 export function fetchGP(query, { allowEmpty = false } = {}) {
-  return fetchCelesTrak(GP_URL, query, allowEmpty);
+  return fetchCelesTrak(`${GP_URL}?${new URLSearchParams({ ...query, FORMAT: 'json' })}`, parseJsonList, allowEmpty);
 }
 
 /**
@@ -43,16 +43,32 @@ export function fetchGP(query, { allowEmpty = false } = {}) {
  * { INTDES } (launch designator, e.g. 1998-067).
  */
 export function fetchSatcat(query) {
-  return fetchCelesTrak(SATCAT_URL, query, true);
+  return fetchCelesTrak(`${SATCAT_URL}?${new URLSearchParams({ ...query, FORMAT: 'json' })}`, parseJsonList, true);
+}
+
+/**
+ * Any other CelesTrak address whose answer is text (SOCRATES serves HTML
+ * tables and CSV, not JSON), with the same 2-hour saving and back-off.
+ * parse(text) turns the answer into `records`; it throws if the answer is wrong.
+ */
+export function fetchCelesTrakText(url, parse) {
+  return fetchCelesTrak(url, parse, false);
 }
 
 // For an unknown object CelesTrak answers 200 with plain text: "No GP data
 // found", "No SATCAT records found".
 const NOTHING_FOUND = /^\s*No .*found/i;
 
-async function fetchCelesTrak(base, query, allowEmpty) {
-  const url = `${base}?${new URLSearchParams({ ...query, FORMAT: 'json' })}`;
-  const saved = await readCache(url);
+function parseJsonList(text, allowEmpty) {
+  if (allowEmpty && NOTHING_FOUND.test(text)) return [];
+  let records = null;
+  try { records = JSON.parse(text); } catch { /* plain text: an error message */ }
+  if (!Array.isArray(records) || (records.length === 0 && !allowEmpty)) throw new Error(`CelesTrak: ${text.slice(0, 80)}`);
+  return records;
+}
+
+async function fetchCelesTrak(url, parse, allowEmpty) {
+  const saved = await readCache(url, parse, allowEmpty);
   if (saved && Date.now() - saved.fetchedAt < MAX_AGE_MS) {
     return { records: saved.records, fetchedAt: new Date(saved.fetchedAt), fromCache: true, stale: false };
   }
@@ -63,11 +79,8 @@ async function fetchCelesTrak(base, query, allowEmpty) {
   try {
     const reply = await fetch(url);
     if (!reply.ok) throw new Error(`CelesTrak answered ${reply.status}`);
-    let text = await reply.text();
-    if (allowEmpty && NOTHING_FOUND.test(text)) text = '[]';
-    let records = null;
-    try { records = JSON.parse(text); } catch { /* plain text: an error message */ }
-    if (!Array.isArray(records) || (records.length === 0 && !allowEmpty)) throw new Error(`CelesTrak: ${text.slice(0, 80)}`);
+    const text = await reply.text();
+    const records = parse(text, allowEmpty);
     const fetchedAt = Date.now();
     await writeCache(url, text, fetchedAt);
     return { records, fetchedAt: new Date(fetchedAt), fromCache: false, stale: false };
@@ -82,7 +95,7 @@ async function fetchCelesTrak(base, query, allowEmpty) {
 }
 
 // The saved answer is stored as a Response, with the download time in a header.
-async function readCache(url) {
+async function readCache(url, parse, allowEmpty) {
   try {
     if (!('caches' in globalThis)) return null;
     const reply = await (await caches.open(CACHE_NAME)).match(url);
@@ -91,7 +104,7 @@ async function readCache(url) {
     return {
       fetchedAt: Number(reply.headers.get('x-fetched-at')),
       triedAt: Number(reply.headers.get('x-tried-at') ?? 0),
-      text, records: JSON.parse(text),
+      text, records: parse(text, allowEmpty),
     };
   } catch { return null; }
 }
@@ -100,7 +113,7 @@ async function writeCache(url, text, fetchedAt, triedAt = fetchedAt) {
   try {
     if (!('caches' in globalThis)) return;
     const response = new Response(text, {
-      headers: { 'content-type': 'application/json', 'x-fetched-at': String(fetchedAt), 'x-tried-at': String(triedAt) },
+      headers: { 'content-type': 'text/plain', 'x-fetched-at': String(fetchedAt), 'x-tried-at': String(triedAt) },
     });
     await (await caches.open(CACHE_NAME)).put(url, response);
   } catch (err) {

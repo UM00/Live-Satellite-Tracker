@@ -37,6 +37,7 @@ time starves the Web Worker, and the Starlink dots never appear.
 | `src/scene/looks.js` | Night-lights and atmosphere shaders (from the Solar System Simulator) |
 | `src/clock.js` | Simulated time that can run faster than real time |
 | `src/data/celestrak.js` | Orbit data (GP) and catalogue records (SATCAT) from CelesTrak, cached 2 h in the browser's Cache API (CelesTrak's rule) |
+| `src/data/socrates.js` | SOCRATES close-approach predictions (HTML table) and the orbit data each used (CSV) |
 | `src/data/catalog.js` | Search box input, result ranking, SATCAT codes in words, brightness guessed from radar size |
 | `src/orbit/satellite.js` | One satellite: SGP4 position, ground point, data age (via `satellite.js`) |
 | `src/scene/satelliteView.js` | Draws a satellite: glowing dot, name, one orbit ahead |
@@ -49,6 +50,8 @@ time starves the Web Worker, and the Starlink dots never appear.
 | `src/astro/moon.js` | The Moon (Meeus ch. 47, ELP-2000/82 series, ~3″ in SGP4's TEME frame), its phase; parallax from your spot |
 | `src/astro/nutation.js` | Nutation, the TEME frame and Terrestrial Time: the small corrections a transit needs |
 | `src/orbit/transits.js` | ISS crossing the Sun or Moon: the centre line on the ground, strip width, duration, where to go |
+| `src/orbit/conjunction.js` | Closest approach of two satellites to microseconds, the miss in up/along/across, the encounter plane |
+| `src/ui/conjunctionsPanel.js` | Close-approach list with countdowns, the worked-out approach, and the encounter-plane picture |
 | `src/ui/searchPanel.js` | "Find any satellite": search on Enter, results list (names set as text, never HTML) |
 | `src/ui/transitsPanel.js` | The crossings list, a telescope view of the disc, and a map of the strip (no map tiles: nothing leaves the browser) |
 | `src/astro/planets.js` | Mercury to Saturn from JPL's Keplerian elements (Standish), with light time and magnitudes |
@@ -82,3 +85,5 @@ converted from the Solar System Simulator's download with
    centre line, durations within 0.01 s, strip edges within 0.3% of the disc's radius)
 10. ~~Search any satellite by name, catalogue number or launch designator~~ (CelesTrak SATCAT, then GP for the one
    picked; up to 8 picks, kept in this browser)
+11. ~~Close approaches between objects (CelesTrak SOCRATES)~~ (11 predictions replayed from SOCRATES's own orbit data:
+   time within 1 ms, distance within 0.6 m, speed to 0.001 km/s; tests/fixtures/socrates holds that data)

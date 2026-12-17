@@ -20,6 +20,9 @@ import { FAMOUS } from './orbit/famous.js';
 import { PassesPanel } from './ui/passesPanel.js';
 import { TransitsPanel } from './ui/transitsPanel.js';
 import { SearchPanel } from './ui/searchPanel.js';
+import { ConjunctionsPanel } from './ui/conjunctionsPanel.js';
+import { fetchConjunctionData, fetchConjunctions } from './data/socrates.js';
+import { closestApproach } from './orbit/conjunction.js';
 import { findTransits } from './orbit/transits.js';
 import { SwarmView } from './scene/swarmView.js';
 import { SHELLS, meanAltitudeKm, shellOf } from './orbit/starlink.js';
@@ -238,6 +241,8 @@ function setFocus(key) {
   checkPasses(clock.now());
   transitsPanel.setSatellite(info.label);
   transitWindow = null;
+  conjPanel.setFocusLabel(info.label);
+  if (conjPanel.mode.value === 'FOCUS') loadConjunctions();
 }
 
 // ---------------------------------------------------------------- any satellite, searched for
@@ -563,6 +568,147 @@ function pick(index) {
     + `one orbit every ${sat.periodMinutes.toFixed(0)} min, launched ${launched} (${rec.OBJECT_ID}). Click empty space to clear.`;
 }
 
+// ---------------------------------------------------------------- close approaches in orbit
+// SOCRATES's list (socrates.js), one approach worked out again (conjunction.js)
+// and shown on the globe: both orbits, the meeting point, and a line between
+// the two in the last minutes, with "Watch it happen" to jump there.
+const CONJ_RELOAD_MS = 2 * 60 * 60 * 1000;     // as often as CelesTrak allows; a run lasts a week
+const conjBox = document.getElementById('conjunctions');
+const conjPanel = new ConjunctionsPanel(conjBox, {
+  onMode: () => { conjLoaded = null; clearEncounter(); loadConjunctions(); },
+  onPick: (c) => pickConjunction(c),
+  onWatch: (c, ca) => watchConjunction(ca),
+  onTrack: (id) => { searchPanel.input.value = String(id); searchPanel.search(String(id)); },
+});
+let conjLoaded = null;               // { key, at }: what the list shows, and when it was loaded
+let encounter = null;                // { c, sats, views, marker, line, ca }
+let encounterToken = null;           // the latest pick, so a slow download for an older pick is dropped
+
+async function loadConjunctions() {
+  if (!conjBox.open) return;
+  const mode = conjPanel.mode.value;
+  const forFocus = mode === 'FOCUS';
+  if (forFocus && !focus) { conjPanel.message('Waiting for the satellite in focus…'); return; }
+  const query = forFocus ? { catnr: focus.info.id, order: 'TCA', max: 50 } : { order: mode, max: 50 };
+  const key = `${query.order}:${query.catnr ?? ''}`;
+  if (conjLoaded?.key === key && Date.now() - conjLoaded.at < CONJ_RELOAD_MS) return;
+  if (conjLoaded?.key !== key) conjPanel.message('Asking SOCRATES…');   // a new list (a reload keeps the old one showing)
+  conjLoaded = { key, at: Date.now() };
+  try {
+    const { records, stale } = await fetchConjunctions(query);
+    if (conjLoaded?.key !== key) return;            // the choice changed meanwhile
+    conjPanel.show(records, { now: clock.now(), stale, focusLabel: forFocus ? focus.info.label : null });
+  } catch (err) {
+    if (conjLoaded?.key === key) conjPanel.message(`Could not read SOCRATES (${err.message}). It will be tried again later.`);
+    console.error('SOCRATES:', err);
+  }
+}
+
+// A ring that keeps its size on screen, for the meeting point.
+function ringTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d');
+  g.strokeStyle = '#fff'; g.lineWidth = 5;
+  g.beginPath(); g.arc(32, 32, 26, 0, 2 * Math.PI); g.stroke();
+  return new THREE.CanvasTexture(c);
+}
+
+function clearEncounter() {
+  encounterToken = null;
+  if (!encounter) return;
+  for (const v of encounter.views) v.dispose();
+  for (const o of [encounter.marker, encounter.line]) { o.removeFromParent(); o.geometry?.dispose(); o.material.map?.dispose(); o.material.dispose(); }
+  encounter = null;
+}
+
+async function pickConjunction(c) {
+  clearEncounter();
+  const token = {};
+  encounterToken = token;
+  // The orbit data SOCRATES used, and the newest: one small request each, saved 2 h.
+  const [used, newA, newB] = await Promise.all([
+    fetchConjunctionData(c.a.id, c.b.id).then((r) => r.records).catch((err) => { console.warn('SOCRATES data:', err); return null; }),
+    ...[c.a.id, c.b.id].map((id) => fetchGP({ CATNR: id }, { allowEmpty: true }).then((r) => r.records[0] ?? null).catch(() => null)),
+  ]);
+  if (encounterToken !== token) return;
+  const pair = (a, b) => (a && b ? [new Satellite(a), new Satellite(b)] : null);
+  const satsOld = pair(used?.find((r) => r.NORAD_CAT_ID === c.a.id), used?.find((r) => r.NORAD_CAT_ID === c.b.id));
+  const satsNew = pair(newA, newB);
+  const approach = (sats) => sats && closestApproach(sats[0].satrec, sats[1].satrec, c.tca.getTime());
+  const old = approach(satsOld), latest = approach(satsNew);
+  const sats = latest ? satsNew : satsOld;
+  const ca = latest ?? old;
+  if (sats && ca) showEncounter(c, sats, ca);
+  conjPanel.analysis(c, {
+    old, latest,
+    newEpochs: satsNew?.map((s) => s.epoch) ?? null,
+    live: sats ? (now) => liveDistance(sats, now) : null,
+  });
+}
+
+// How far apart they are now, and whether closing or separating (the range rate: r . v / |r|).
+function liveDistance([A, B], now) {
+  const a = A.stateAt(now), b = B.stateAt(now);
+  if (!a || !b) return null;
+  const r = { x: b.position.x - a.position.x, y: b.position.y - a.position.y, z: b.position.z - a.position.z };
+  const v = { x: b.velocity.x - a.velocity.x, y: b.velocity.y - a.velocity.y, z: b.velocity.z - a.velocity.z };
+  const rangeKm = Math.hypot(r.x, r.y, r.z);
+  const rate = (r.x * v.x + r.y * v.y + r.z * v.z) / rangeKm;
+  return { rangeKm, rateKmS: Math.abs(rate), closing: rate < 0 };
+}
+
+function showEncounter(c, sats, ca) {
+  const views = [[sats[0], c.a, 0xff6b6b], [sats[1], c.b, 0x4dabf7]].map(([sat, o, color]) => {
+    const v = new SatelliteView(scene, sat, labelLayer, { color, label: o.name, showOrbit: true });
+    v.update(clock.now());
+    return v;
+  });
+  const marker = new THREE.Sprite(new THREE.SpriteMaterial({ map: ringTexture(), color: 0xffd166, transparent: true, depthWrite: false, sizeAttenuation: false }));
+  marker.scale.setScalar(0.05);
+  marker.position.fromArray(toSceneXYZ(ca.a.r));
+  marker.renderOrder = 3;
+  scene.add(marker);
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
+    new THREE.LineBasicMaterial({ color: 0xffd166, transparent: true, opacity: 0.8, depthWrite: false }));
+  line.visible = false;
+  scene.add(line);
+  encounter = { c, sats, views, marker, line, ca };
+}
+
+// Each frame: move both, and join them with a line in the last 15 minutes (it shortens to nothing at TCA).
+function updateEncounter(now) {
+  if (!encounter) return;
+  for (const v of encounter.views) v.update(now);
+  const [A, B] = encounter.views;
+  const near = Math.abs(now - encounter.ca.ms) < 15 * 60 * 1000 && A.visible && B.visible;
+  encounter.line.visible = near;
+  if (near) {
+    encounter.line.geometry.attributes.position.setXYZ(0, A.position.x, A.position.y, A.position.z);
+    encounter.line.geometry.attributes.position.setXYZ(1, B.position.x, B.position.y, B.position.z);
+    encounter.line.geometry.attributes.position.needsUpdate = true;
+    encounter.line.geometry.computeBoundingSphere();
+  }
+}
+
+// 90 s before, at real speed, looking straight down at the meeting point.
+function watchConjunction(ca) {
+  clock.jumpTo(new Date(ca.ms - 90 * 1000));
+  clock.setSpeed(1);
+  for (const b of document.querySelectorAll('#speed button')) b.classList.remove('on');
+  setFollowing(false);
+  if (encounter) camera.position.copy(encounter.marker.position).setLength(encounter.marker.position.length() + 0.9);
+}
+
+conjBox.addEventListener('toggle', () => { if (conjBox.open) loadConjunctions(); else clearEncounter(); });
+
+function checkConjunctions(now) {
+  if (!conjBox.open) return;
+  if (conjLoaded && Date.now() - conjLoaded.at > CONJ_RELOAD_MS) loadConjunctions();
+  conjPanel.tick(now);
+}
+loadConjunctions();
+
 // ---------------------------------------------------------------- your sky (the round chart)
 const skyBox = document.getElementById('sky');
 const skyChart = new SkyChart(document.getElementById('sky-canvas'));
@@ -719,12 +865,14 @@ function frame(t) {
   for (const { view } of tracked.values()) view?.update(now);
   if (starlink) starlink.update(now);
   if (picked) picked.view.update(now);
+  updateEncounter(now);
   followFocus(dt, now);
-  if (t - lastHud > 250) { updateHud(now, turn); checkPasses(now); checkTransits(now); updateSky(now, turn); lastHud = t; }
+  if (t - lastHud > 250) { updateHud(now, turn); checkPasses(now); checkTransits(now); checkConjunctions(now); updateSky(now, turn); lastHud = t; }
   controls.update();
   renderer.render(scene, camera);
   for (const { view } of tracked.values()) view?.placeLabel(camera, innerWidth, innerHeight);
   if (picked) picked.view.placeLabel(camera, innerWidth, innerHeight);
+  if (encounter) for (const v of encounter.views) v.placeLabel(camera, innerWidth, innerHeight);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

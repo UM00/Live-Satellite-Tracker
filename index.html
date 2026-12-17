@@ -91,6 +91,27 @@
         </div>
         <p class="note tr-note"></p>
       </details>
+      <details id="conjunctions" open>
+        <summary>Close approaches in orbit</summary>
+        <p class="cj-controls">
+          <select class="cj-mode" aria-label="Which close approaches to list">
+            <option value="MINRANGE" selected>Closest, next 7 days</option>
+            <option value="MAXPROB">Most likely to collide</option>
+            <option value="FOCUS">Involving the ISS, soonest first</option>
+          </select>
+        </p>
+        <p class="cj-run"></p>
+        <ol class="cj-list"></ol>
+        <div class="cj-detail" hidden>
+          <p class="cj-headline"></p>
+          <p class="cj-countdown"></p>
+          <canvas class="cj-plane" aria-label="The miss seen along the direction they pass each other, with the uncertainty ellipse"></canvas>
+          <p class="cj-key">Looking along the line one passes the other. <b class="a">Red</b>: the first object. <b class="b">Blue</b>: where the second passes (SOCRATES's data), with the region it could really be in (orange: 1 and 3 standard deviations). <b class="n">Green</b>: the same worked out from the newest data.</p>
+          <div class="cj-text"></div>
+          <p class="cj-buttons"></p>
+        </div>
+        <p class="note cj-note"></p>
+      </details>
     </aside>
 
     <footer id="credit">Earth maps: <a href="https://www.solarsystemscope.com/textures/" target="_blank" rel="noopener">Solar System Scope</a> (CC BY 4.0) · Stars: Yale Bright Star Catalogue</footer>
