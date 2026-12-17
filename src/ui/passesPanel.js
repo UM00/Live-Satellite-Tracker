@@ -34,7 +34,10 @@ export class PassesPanel {
     this.zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   }
 
-  /** Which satellite the panel is about. nakedEye = false adds "binoculars needed". */
+  /**
+   * Which satellite the panel is about. nakedEye = false adds "binoculars
+   * needed"; null means unknown (no size published, so no brightness).
+   */
   setSatellite(name, nakedEye) {
     this.satName = name;
     this.nakedEye = nakedEye;
@@ -66,7 +69,9 @@ export class PassesPanel {
     this.list.replaceChildren(...this.visiblePasses.slice(0, MAX_LISTED).map((p) => this.item(p, now)));
     const hidden = passes.length - seen.length;
     this.note.textContent =
-      (this.nakedEye ? '' : `${this.satName} is too small or too far away to see with the naked eye: these are the times it is above you, sunlit, in a dark sky, for binoculars or a telescope. `) +
+      (this.nakedEye ? ''
+        : this.nakedEye === null ? `The catalogue gives no size for ${this.satName}, so how bright it looks is unknown: these are the times it is above you, sunlit, in a dark sky. `
+        : `${this.satName} is too small or too far away to see with the naked eye: these are the times it is above you, sunlit, in a dark sky, for binoculars or a telescope. `) +
       `Times in ${this.zone.replace(/_/g, ' ')}. ` +
       `${hidden} other pass${hidden === 1 ? '' : 'es'} in the next ${days} days ${hidden === 1 ? 'is' : 'are'} in daylight, in Earth’s shadow or too low` +
       (faint ? `, and ${faint} would be too faint to notice (dimmer than magnitude ${fmtMag(NOTICEABLE_MAGNITUDE)}). ` : '. ') +

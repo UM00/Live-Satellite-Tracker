@@ -19,17 +19,39 @@
 // (localStorage holds only ~5 MB in total, and Starlink alone is 4.7 MB: saving
 // it there would silently fail and we'd download it again on every reload.)
 
-const BASE = 'https://celestrak.org/NORAD/elements/gp.php';
+const GP_URL = 'https://celestrak.org/NORAD/elements/gp.php';
+const SATCAT_URL = 'https://celestrak.org/satcat/records.php';
 const MAX_AGE_MS = 2 * 60 * 60 * 1000;
 const CACHE_NAME = 'celestrak-v1';
 
 /**
  * Orbit records for a CelesTrak query, e.g. { CATNR: 25544 } (one satellite by
  * its catalogue number) or { GROUP: 'starlink' }.
+ * allowEmpty: "nothing found" is an answer (records = []) rather than an error,
+ * and is saved like any other, so the same empty search isn't sent again.
  * @returns {Promise<{records: object[], fetchedAt: Date, fromCache: boolean, stale: boolean}>}
  */
-export async function fetchGP(query) {
-  const url = `${BASE}?${new URLSearchParams({ ...query, FORMAT: 'json' })}`;
+export function fetchGP(query, { allowEmpty = false } = {}) {
+  return fetchCelesTrak(GP_URL, query, allowEmpty);
+}
+
+/**
+ * Catalogue records (SATCAT): what each object IS, not where it is. One per
+ * object ever catalogued, including those that have fallen back to Earth:
+ * name, type (payload, rocket body, debris), owner, launch date and site,
+ * decay date, radar size. Queries: { CATNR }, { NAME } (part of a name),
+ * { INTDES } (launch designator, e.g. 1998-067).
+ */
+export function fetchSatcat(query) {
+  return fetchCelesTrak(SATCAT_URL, query, true);
+}
+
+// For an unknown object CelesTrak answers 200 with plain text: "No GP data
+// found", "No SATCAT records found".
+const NOTHING_FOUND = /^\s*No .*found/i;
+
+async function fetchCelesTrak(base, query, allowEmpty) {
+  const url = `${base}?${new URLSearchParams({ ...query, FORMAT: 'json' })}`;
   const saved = await readCache(url);
   if (saved && Date.now() - saved.fetchedAt < MAX_AGE_MS) {
     return { records: saved.records, fetchedAt: new Date(saved.fetchedAt), fromCache: true, stale: false };
@@ -41,10 +63,11 @@ export async function fetchGP(query) {
   try {
     const reply = await fetch(url);
     if (!reply.ok) throw new Error(`CelesTrak answered ${reply.status}`);
-    // For an unknown satellite CelesTrak answers 200 with plain text ("No GP data found").
-    const text = await reply.text();
-    const records = JSON.parse(text);
-    if (!Array.isArray(records) || records.length === 0) throw new Error(`CelesTrak: ${text.slice(0, 80)}`);
+    let text = await reply.text();
+    if (allowEmpty && NOTHING_FOUND.test(text)) text = '[]';
+    let records = null;
+    try { records = JSON.parse(text); } catch { /* plain text: an error message */ }
+    if (!Array.isArray(records) || (records.length === 0 && !allowEmpty)) throw new Error(`CelesTrak: ${text.slice(0, 80)}`);
     const fetchedAt = Date.now();
     await writeCache(url, text, fetchedAt);
     return { records, fetchedAt: new Date(fetchedAt), fromCache: false, stale: false };

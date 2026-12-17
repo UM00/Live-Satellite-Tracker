@@ -28,6 +28,16 @@
       </form>
       <h2>Famous satellites</h2>
       <ul id="famous-list"></ul>
+      <h2>Find any satellite</h2>
+      <form id="search-form" role="search">
+        <input id="search-input" type="search" placeholder="name or number: NOAA 19, CSS, 25544" autocomplete="off" spellcheck="false"
+               aria-label="Satellite name, catalogue number or launch designator (e.g. 1998-067)" />
+        <button type="submit">Find</button>
+      </form>
+      <p id="search-status" class="hint" aria-live="polite"></p>
+      <ol id="search-results"></ol>
+      <h2 id="picks-title" hidden>Your picks</h2>
+      <ul id="picks-list" hidden></ul>
       <div id="focus-card">
         <h3 id="focus-name">International Space Station</h3>
         <p id="focus-about" class="about"></p>

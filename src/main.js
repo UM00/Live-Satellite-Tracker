@@ -8,7 +8,8 @@ import { sunDirection, sunRaDec } from './astro/sun.js';
 import { toSceneXYZ } from './astro/frames.js';
 import { Globe } from './scene/globe.js';
 import { starfield } from './scene/stars.js';
-import { fetchGP } from './data/celestrak.js';
+import { fetchGP, fetchSatcat } from './data/celestrak.js';
+import { aboutText, stdMagFromRcs } from './data/catalog.js';
 import { Satellite } from './orbit/satellite.js';
 import { SatelliteView } from './scene/satelliteView.js';
 import { compass, findPasses, makeObserver, skyAt, sunLook, swarmInSky } from './orbit/passes.js';
@@ -18,6 +19,7 @@ import { fmtMag } from './orbit/brightness.js';
 import { FAMOUS } from './orbit/famous.js';
 import { PassesPanel } from './ui/passesPanel.js';
 import { TransitsPanel } from './ui/transitsPanel.js';
+import { SearchPanel } from './ui/searchPanel.js';
 import { findTransits } from './orbit/transits.js';
 import { SwarmView } from './scene/swarmView.js';
 import { SHELLS, meanAltitudeKm, shellOf } from './orbit/starlink.js';
@@ -125,12 +127,13 @@ locForm.addEventListener('submit', (e) => {
 });
 document.getElementById('loc-gps').addEventListener('click', () => { locForm.hidden = true; askBrowser(); });
 
-// ---------------------------------------------------------------- famous satellites
-// Each is loaded on its own (one small CelesTrak request each, cached 2 h).
-// One of them is "in focus": its orbit is drawn, the card shows its details,
-// "Follow" rides along with it, and the passes panel is about it.
+// ---------------------------------------------------------------- satellites shown by name
+// The famous ones (famous.js) and any you searched for (below). Each is loaded
+// on its own (one small CelesTrak request each, cached 2 h). One of them is
+// "in focus": its orbit is drawn, the card shows its details, "Follow" rides
+// along with it, and the passes and transit panels are about it.
 const labelLayer = document.getElementById('labels');
-const famous = new Map();            // key -> { info, view: SatelliteView, button }
+const tracked = new Map();           // key -> { info, view: SatelliteView, button, li }
 let focus = null;                    // the entry in focus
 const focusCard = {
   name: document.getElementById('focus-name'),
@@ -143,45 +146,74 @@ const focusCard = {
 };
 const followButton = document.getElementById('follow');
 const params = new URLSearchParams(location.search);
-const wantedFocus = (params.get('follow') ?? params.get('sat') ?? 'iss').toLowerCase();
+// ?sat=hubble (a famous one's key) or ?sat=48274 (any catalogue number); ?follow= also rides along.
+let wantedFocus = (params.get('follow') ?? params.get('sat') ?? 'iss').toLowerCase();
+const wantedFamous = FAMOUS.find((f) => String(f.id) === wantedFocus);
+if (wantedFamous) wantedFocus = wantedFamous.key;
 const hex = (c) => `#${c.toString(16).padStart(6, '0')}`;
+
+/** A button in one of the lists, disabled until its orbit has arrived. */
+function addEntry(info, list, onRemove) {
+  const li = document.createElement('li');
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.disabled = true;
+  button.title = info.name;
+  button.style.color = hex(info.color);
+  const dot = document.createElement('span');
+  dot.className = 'dot';
+  dot.style.background = hex(info.color);
+  button.append(dot, info.label);                  // text, not HTML: searched names come from outside
+  button.addEventListener('click', () => { setFocus(info.key); if (!following) followButton.click(); });
+  li.append(button);
+  if (onRemove) {
+    const x = document.createElement('button');
+    x.type = 'button';
+    x.className = 'remove';
+    x.textContent = '×';
+    x.title = `Stop showing ${info.label}`;
+    x.setAttribute('aria-label', x.title);
+    x.addEventListener('click', onRemove);
+    li.append(x);
+  }
+  list.appendChild(li);
+  const entry = { info, view: null, button, li };
+  tracked.set(info.key, entry);
+  return entry;
+}
+
+/** Its orbit has arrived: put it on the globe and enable its button. */
+function attach(entry, record) {
+  const { info, button } = entry;
+  const sat = new Satellite(record);
+  sat.stdMag = info.stdMag;                        // for brightness estimates (brightness.js); null = unknown
+  entry.view = new SatelliteView(scene, sat, labelLayer, { color: info.color, label: info.label, showOrbit: false });
+  button.disabled = false;
+  button.style.color = '';
+  button.querySelector('.dot').title = sat.name;
+  console.info(`${info.label}: CelesTrak name "${sat.name}", epoch ${sat.epoch.toISOString()}`);
+  // The ISS is the default until the satellite asked for (?sat= or ?follow=) arrives.
+  if (info.key === wantedFocus) {
+    setFocus(info.key);
+    if (params.has('follow')) setFollowing(true);
+  } else if (!focus && info.key === 'iss') {
+    setFocus(info.key);
+  }
+}
 
 const famousList = document.getElementById('famous-list');
 for (const info of FAMOUS) {
-  const li = document.createElement('li');
-  li.innerHTML = `<button type="button" disabled title="${info.name}"><span class="dot" style="background:${hex(info.color)}"></span>${info.label}</button>`;
-  const button = li.querySelector('button');
-  button.style.color = hex(info.color);
-  button.addEventListener('click', () => { setFocus(info.key); if (!following) followButton.click(); });
-  famousList.appendChild(li);
-  const entry = { info, view: null, button };
-  famous.set(info.key, entry);
-
+  const entry = addEntry(info, famousList);
   fetchGP({ CATNR: info.id })
-    .then(({ records }) => {
-      const sat = new Satellite(records[0]);
-      sat.stdMag = info.stdMag;                    // for brightness estimates (brightness.js)
-      entry.view = new SatelliteView(scene, sat, labelLayer, { color: info.color, label: info.label, showOrbit: false });
-      button.disabled = false;
-      button.style.color = '';
-      button.querySelector('.dot').title = sat.name;
-      console.info(`${info.label}: CelesTrak name "${sat.name}", epoch ${sat.epoch.toISOString()}`);
-      // The ISS is the default until the satellite asked for (?sat= or ?follow=) arrives.
-      if (info.key === wantedFocus) {
-        setFocus(info.key);
-        if (params.has('follow')) setFollowing(true);
-      } else if (!focus && info.key === 'iss') {
-        setFocus(info.key);
-      }
-    })
+    .then(({ records }) => attach(entry, records[0]))
     .catch((err) => {
-      button.title = `${info.name}: could not download its orbit`;
+      entry.button.title = `${info.name}: could not download its orbit`;
       console.error(`Could not load ${info.name} (catalogue ${info.id}) from CelesTrak:`, err);
     });
 }
 
 function setFocus(key) {
-  const entry = famous.get(key);
+  const entry = tracked.get(key);
   if (!entry?.view) return;
   if (focus) { focus.view.setOrbitVisible(false); focus.view.setHighlighted(false); focus.button.classList.remove('on'); }
   focus = entry;
@@ -206,6 +238,116 @@ function setFocus(key) {
   checkPasses(clock.now());
   transitsPanel.setSatellite(info.label);
   transitWindow = null;
+}
+
+// ---------------------------------------------------------------- any satellite, searched for
+// Found in CelesTrak's catalogue (searchPanel.js, catalog.js), then added to
+// "Your picks" like the famous ones. The catalogue records are kept in this
+// browser so the picks come back next time (just the orbit is fetched again).
+const PICKS_KEY = 'tracker:picks';
+const MAX_PICKS = 8;
+const PICK_COLORS = [0x74c0fc, 0xffe066, 0xf783ac, 0x96f2d7, 0xffa94d, 0xb197fc, 0xa9e34b, 0xff8787];
+const picksTitle = document.getElementById('picks-title');
+const picksList = document.getElementById('picks-list');
+const searchPanel = new SearchPanel(
+  document.getElementById('search-form'), document.getElementById('search-status'),
+  document.getElementById('search-results'), (record) => pickFromCatalog(record),
+);
+
+const picks = () => [...tracked.values()].filter((e) => e.info.catalog);
+
+function infoFromCatalog(record) {
+  const id = Number(record.NORAD_CAT_ID);
+  const used = new Set(picks().map((e) => e.info.color));
+  const stdMag = stdMagFromRcs(record.RCS);
+  return {
+    key: `cat${id}`, id, catalog: record,
+    label: record.OBJECT_NAME.length > 22 ? `${record.OBJECT_NAME.slice(0, 21)}…` : record.OBJECT_NAME,
+    name: record.OBJECT_NAME,
+    color: PICK_COLORS.find((c) => !used.has(c)) ?? PICK_COLORS[id % PICK_COLORS.length],
+    stdMag,
+    // Brighter than about +4 at 1000 km: visible to the naked eye on a good pass.
+    nakedEye: stdMag == null ? null : stdMag <= 4,
+    about: `${aboutText(record)} ${stdMag == null ? 'Its size is not published, so there is no brightness estimate.'
+      : `Brightness guessed from its radar size (about magnitude ${fmtMag(stdMag)} at 1,000 km): rough, ±2 magnitudes.`}`,
+  };
+}
+
+/**
+ * Show a catalogue object: it may already be shown (a famous one, or picked
+ * before); otherwise fetch its orbit and add it. quiet: restoring saved picks.
+ */
+async function pickFromCatalog(record, { quiet = false } = {}) {
+  const id = Number(record.NORAD_CAT_ID);
+  const known = [...tracked.values()].find((e) => e.info.id === id);
+  if (known) {
+    if (!quiet && known.view) {
+      setFocus(known.info.key);
+      if (!following) followButton.click();
+      searchPanel.say(`${known.info.name} is already shown: now in focus.`);
+    }
+    return;
+  }
+  const info = infoFromCatalog(record);
+  const entry = addEntry(info, picksList, () => removePick(info.key));
+  showPicks();
+  if (!quiet) searchPanel.say(`Downloading the orbit of ${info.name}…`);
+  try {
+    const { records } = await fetchGP({ CATNR: id }, { allowEmpty: true });
+    if (!tracked.has(info.key)) return;            // removed while loading
+    if (!records.length) {
+      removePick(info.key);
+      if (!quiet) searchPanel.say(`CelesTrak publishes no current orbit for ${info.name}. Some objects (classified ones, or ones that are lost or not yet identified) have none.`, true);
+      return;
+    }
+    attach(entry, records[0]);
+    while (picks().length > MAX_PICKS) removePick(picks()[0].info.key);   // oldest first
+    savePicks();
+    if (!quiet) {
+      setFocus(info.key);
+      if (!following) followButton.click();
+      const shape = entry.view.sat.orbitShape();
+      searchPanel.say(`Showing ${info.name}: ${Math.round((shape.perigeeKm + shape.apogeeKm) / 2).toLocaleString()} km up, once round every ${entry.view.sat.periodMinutes < 120 ? `${entry.view.sat.periodMinutes.toFixed(0)} min` : `${(entry.view.sat.periodMinutes / 60).toFixed(1)} h`}.`);
+    }
+  } catch (err) {
+    removePick(info.key);
+    if (!quiet) searchPanel.say(`Could not download the orbit of ${info.name} (${err.message}).`, true);
+    console.error(`Could not load catalogue ${id}:`, err);
+  }
+}
+
+function removePick(key) {
+  const entry = tracked.get(key);
+  if (!entry) return;
+  if (focus === entry) {
+    focus.view.setOrbitVisible(false);
+    focus = null;
+    setFollowing(false);
+    setFocus('iss');
+  }
+  entry.view?.dispose();
+  entry.li.remove();
+  tracked.delete(key);
+  showPicks();
+  savePicks();
+}
+
+function showPicks() { picksTitle.hidden = picksList.hidden = picks().length === 0; }
+function savePicks() {
+  try { localStorage.setItem(PICKS_KEY, JSON.stringify(picks().filter((e) => e.view).map((e) => e.info.catalog))); } catch { /* full or blocked */ }
+}
+
+// Picks from last time, then a catalogue number asked for in the address (?sat=48274).
+{
+  let saved = [];
+  try { saved = JSON.parse(localStorage.getItem(PICKS_KEY)) ?? []; } catch { /* ignore */ }
+  for (const record of saved.slice(-MAX_PICKS)) if (record?.NORAD_CAT_ID) pickFromCatalog(record, { quiet: true });
+  if (/^\d+$/.test(wantedFocus) && !wantedFamous) {
+    wantedFocus = `cat${Number(wantedFocus)}`;
+    fetchSatcat({ CATNR: Number(wantedFocus.slice(3)) })
+      .then(({ records }) => records[0] && pickFromCatalog(records[0], { quiet: true }))
+      .catch((err) => console.error('Could not look up the satellite asked for:', err));
+  }
 }
 
 // "Follow" has two styles, depending on the orbit:
@@ -470,7 +612,7 @@ function updateSky(now, gmstRad) {
     return;
   }
   const sats = [];
-  for (const { info, view } of famous.values()) {
+  for (const { info, view } of tracked.values()) {
     if (!view) continue;
     const s = skyAt(view.sat, observer, now);
     if (s && s.el > 0) sats.push({ label: info.label, color: info.color, az: s.az, el: s.el, focus: focus?.info === info, sunlit: s.sunlit, mag: s.mag, sunEl: s.sunEl });
@@ -574,14 +716,14 @@ function frame(t) {
   const now = clock.now();
   const turn = gmst(now);
   globe.update(turn, sunInScene(now));
-  for (const { view } of famous.values()) view?.update(now);
+  for (const { view } of tracked.values()) view?.update(now);
   if (starlink) starlink.update(now);
   if (picked) picked.view.update(now);
   followFocus(dt, now);
   if (t - lastHud > 250) { updateHud(now, turn); checkPasses(now); checkTransits(now); updateSky(now, turn); lastHud = t; }
   controls.update();
   renderer.render(scene, camera);
-  for (const { view } of famous.values()) view?.placeLabel(camera, innerWidth, innerHeight);
+  for (const { view } of tracked.values()) view?.placeLabel(camera, innerWidth, innerHeight);
   if (picked) picked.view.placeLabel(camera, innerWidth, innerHeight);
   requestAnimationFrame(frame);
 }
