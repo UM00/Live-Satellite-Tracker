@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { json2satrec } from 'satellite.js';
-import { describe, expect, it } from 'vitest';
-import { parseOmmCsv, parseSocratesTable } from '../src/data/socrates.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fetchConjunctions, parseOmmCsv, parseSocratesCsv, parseSocratesTable, travelTogether } from '../src/data/socrates.js';
 import { closestApproach, ellipseOf, encounterPlane, fmtDistance, fmtOdds, impactEnergy } from '../src/orbit/conjunction.js';
 import { fmtCountdown } from '../src/ui/conjunctionsPanel.js';
 
@@ -38,6 +38,75 @@ describe('parseSocratesTable', () => {
   });
   it('refuses a page without the table, rather than returning nothing', () => {
     expect(() => parseSocratesTable('<html>Service unavailable</html>')).toThrow(/no results table/);
+  });
+});
+
+describe('parseSocratesCsv', () => {
+  it('reads the start of the results file, dropping the cut-off last line', () => {
+    const text = read('sort-minRange-head.csv');
+    const records = parseSocratesCsv(text);
+    expect(records).toHaveLength(text.split('\n').length - 2);     // less the header and the cut line
+    expect(records.find((r) => r.a.id === 59765)).toEqual({
+      a: { id: 59765, name: 'STARLINK-11106', status: '+', dse: 4.653 },
+      b: { id: 57429, name: 'OBJECT F', status: '?', dse: 4.48 },
+      tca: new Date('2026-12-23T18:46:52.512Z'), rangeKm: 0.009, speedKmS: 14.296, maxProb: 1, dilutionKm: 0,
+    });
+    expect(records.every((r) => r.a.id && r.b.id && r.tca.getTime() && r.rangeKm < 5)).toBe(true);
+  });
+  it('refuses anything else', () => expect(() => parseSocratesCsv('Service unavailable\n')).toThrow(/SOCRATES results/));
+});
+
+// The run of 19 Dec 2026, with craft docked to the ISS at the top of the list.
+describe('pairs that travel together', () => {
+  const docked = parseSocratesTable(read('docked.html'));
+  const moving = docked.filter((c) => c.speedKmS > 0.1);
+  const serve = (answers) => {
+    const asked = [];
+    vi.stubGlobal('fetch', async (url, init) => {
+      asked.push({ url, range: init?.headers?.Range });
+      const key = Object.keys(answers).find((k) => url.includes(k));
+      return key ? new Response(answers[key]) : new Response('', { status: 503 });
+    });
+    return asked;
+  };
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  it('tells docked craft from slow but real crossings', () => {
+    expect(docked).toHaveLength(12);
+    expect(moving.length).toBeGreaterThan(0);
+    expect(moving.some(travelTogether)).toBe(false);
+    expect(docked.filter(travelTogether)).toHaveLength(12 - moving.length);
+    expect([...top8, ...iss].some(travelTogether)).toBe(false);
+  });
+  it('looks further down when they crowd out the list', async () => {
+    const asked = serve({ 'table-socrates': read('docked.html'), 'sort-minRange.csv': read('sort-minRange-head.csv') });
+    const { records } = await fetchConjunctions({ order: 'MINRANGE' });
+    expect(asked).toHaveLength(2);
+    expect(asked[1].range).toBe('bytes=0-1048575');
+    expect(records[0].a.name).toBe('STARLINK-11106');
+    expect(records.some(travelTogether)).toBe(false);
+    expect(records.leftOut).toBe(true);
+    expect(records.run.total).toBe(docked.run.total);
+  });
+  it('for one satellite, asks for the fastest and puts the soonest first', async () => {
+    const asked = serve({ 'ORDER=TCA': read('docked.html'), 'ORDER=RELSPEED': read('iss.html') });
+    const { records } = await fetchConjunctions({ catnr: 25544, order: 'TCA' });
+    expect(asked[1].url).toContain('CATNR=25544,&ORDER=RELSPEED');
+    const times = records.map((c) => c.tca.getTime());
+    expect(times).toEqual([...times].sort((x, y) => x - y));
+    expect(records).toHaveLength(iss.length);
+  });
+  it('keeps the few it has if the second download fails', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    serve({ 'table-socrates': read('docked.html') });
+    expect((await fetchConjunctions({ order: 'MAXPROB' })).records).toHaveLength(moving.length);
+  });
+  it('asks only once when nothing has to be left out', async () => {
+    const asked = serve({ 'table-socrates': read('top8.html') });
+    const { records } = await fetchConjunctions();
+    expect(asked).toHaveLength(1);
+    expect(records).toHaveLength(8);
+    expect(records.leftOut).toBe(false);
   });
 });
 

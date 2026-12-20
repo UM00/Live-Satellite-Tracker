@@ -19,6 +19,12 @@
 //
 // The results come as an HTML table (CORS allowed); there is no JSON. The
 // orbit data each prediction used comes as CSV from data.php.
+//
+// NOT NEAR MISSES: some runs also count craft docked to the ISS (Soyuz,
+// Dragon, Progress...), which "approach" every catalogued ISS module on every
+// orbit, 5 m apart at 0.000 km/s. On 19 Dec 2026 they were all of the 500
+// "most likely to collide". Satellites flying in formation do the same on a
+// smaller scale. Pairs that travel together are left out (travelTogether).
 
 import { fetchCelesTrakText } from './celestrak.js';
 
@@ -31,14 +37,53 @@ export const ORDERS = {
   TCA: 'soonest first',
 };
 
+// Two objects sharing an orbit, d km apart, drift past each other at about
+// n*d to 2*n*d, where n is the orbit's turning rate (0.0011 rad/s in low
+// orbit). At SOCRATES's 5 km limit that is at most 0.011 km/s. Orbits that
+// really cross are faster: even 0.3 degrees apart gives 0.04 km/s.
+const TOGETHER_KM_S = 0.02;
+
+/** Docked, or flying in formation: close all the time, not a near miss. */
+export const travelTogether = (c) => c.speedKmS < TOGETHER_KM_S;
+
+const ENOUGH = 30;                       // fewer real approaches than this: look further down
+const DEEP_BYTES = 1024 * 1024;          // ~9,000 approaches; docked craft can fill ~5,000
+const SORTED_CSV = { MINRANGE: 'sort-minRange.csv', MAXPROB: 'sort-maxProb.csv' };
+
+const table = (which, order, max) => fetchCelesTrakText(`${BASE}/table-socrates.php?${which}&ORDER=${order}&MAX=${max}`, parseSocratesTable);
+
 /**
- * Close approaches, with the run's details.
+ * Close approaches, with the run's details (records.run). Pairs that travel
+ * together are left out; records.leftOut says whether there were any.
  * @param {{catnr?: number, order?: string, max?: number}} opts  catnr: only those involving it
  */
-export function fetchConjunctions({ catnr = null, order = 'MINRANGE', max = 50 } = {}) {
+export async function fetchConjunctions({ catnr = null, order = 'MINRANGE', max = 50 } = {}) {
   // CATNR=25544, (with the comma) means "25544 with anything".
   const which = catnr ? `CATNR=${catnr},` : 'NAME=,';
-  return fetchCelesTrakText(`${BASE}/table-socrates.php?${which}&ORDER=${order}&MAX=${max}`, parseSocratesTable);
+  const first = await table(which, order, max);
+  const real = first.records.filter((c) => !travelTogether(c));
+  const leftOut = real.length < first.records.length;
+  const answer = (records) => ({ ...first, records: Object.assign(records.slice(0, max), { run: first.records.run, leftOut }) });
+  if (!leftOut || real.length >= ENOUGH) return answer(real);
+
+  // Crowded out: read further down the list.
+  try {
+    let deeper;
+    if (catnr) {
+      // Fastest first puts the ones travelling together at the end.
+      deeper = (await table(which, 'RELSPEED', 500)).records;
+    } else if (SORTED_CSV[order]) {
+      // The table stops at 1,000, which docked craft can fill. The whole run
+      // (~19 MB) is also there as CSV, already sorted: take the top of that.
+      deeper = (await fetchCelesTrakText(`${BASE}/${SORTED_CSV[order]}`, parseSocratesCsv, { headBytes: DEEP_BYTES })).records;
+    } else return answer(real);
+    const more = deeper.filter((c) => !travelTogether(c));
+    if (order === 'TCA') more.sort((x, y) => x.tca - y.tca);
+    return answer(more);
+  } catch (err) {
+    console.warn('SOCRATES, further down the list:', err);
+    return answer(real);                 // the few found are better than none
+  }
 }
 
 /** The two orbits (OMM records) a prediction was computed from. */
@@ -104,7 +149,7 @@ export function parseSocratesTable(html) {
   return Object.assign(records, { run });
 }
 
-// ---------------------------------------------------------------- reading the CSV orbit data
+// ---------------------------------------------------------------- reading the CSV files
 /** One CSV line -> fields (RFC 4180: "quoted, with "" inside"). */
 function csvLine(line) {
   const out = [];
@@ -118,6 +163,32 @@ function csvLine(line) {
   }
   out.push(field);
   return out;
+}
+
+/**
+ * The start of a SOCRATES results file -> the same records as the HTML table.
+ * The last line is dropped unless it is complete (it may be cut off).
+ */
+export function parseSocratesCsv(text) {
+  const lines = text.slice(0, text.lastIndexOf('\n') + 1).split(/\r?\n/).filter((l) => l.trim());
+  const head = csvLine(lines[0] ?? '');
+  const col = (name) => {
+    const i = head.indexOf(name);
+    if (i < 0) throw new Error(`SOCRATES results: no ${name} in ${text.slice(0, 80)}`);
+    return i;
+  };
+  const object = (n) => [col(`NORAD_CAT_ID_${n}`), col(`OBJECT_NAME_${n}`), col(`DSE_${n}`)];
+  const A = object(1), B = object(2);
+  const [tca, range, speed, prob, dilution] = ['TCA', 'TCA_RANGE', 'TCA_RELATIVE_SPEED', 'MAX_PROB', 'DILUTION'].map(col);
+  return lines.slice(1).map((line) => {
+    const f = csvLine(line);
+    const of = ([id, name, dse]) => ({ id: Number(f[id]), ...nameAndStatus(f[name]), dse: Number(f[dse]) });
+    return {
+      a: of(A), b: of(B),
+      tca: new Date(`${f[tca].replace(' ', 'T')}Z`),
+      rangeKm: Number(f[range]), speedKmS: Number(f[speed]), maxProb: Number(f[prob]), dilutionKm: Number(f[dilution]),
+    };
+  });
 }
 
 const TEXT_FIELDS = new Set(['OBJECT_NAME', 'OBJECT_ID', 'EPOCH', 'CLASSIFICATION_TYPE']);

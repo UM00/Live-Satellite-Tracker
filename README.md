@@ -78,7 +78,8 @@ Here it's a 4.6-second crossing of the Sun, 169 km north-east of Greenwich.
 
 Terra and an Orbcomm satellite, 86 seconds before they pass 4.9 km apart at **13.7 km/s**. The predictions
 come from CelesTrak's SOCRATES. The tracker works each one out again from the newest orbit data, which is often
-humbling: one "8 m" miss turned into 17 km a few hours later.
+humbling: one "8 m" miss turned into 17 km a few hours later. Craft docked to the ISS and satellites flying in
+formation are left out: they are always close, but never a near miss.
 
 ### Find anything
 

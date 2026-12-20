@@ -50,9 +50,25 @@ export function fetchSatcat(query) {
  * Any other CelesTrak address whose answer is text (SOCRATES serves HTML
  * tables and CSV, not JSON), with the same 2-hour saving and back-off.
  * parse(text) turns the answer into `records`; it throws if the answer is wrong.
+ * headBytes: read only the start of a big file (it may stop in mid-line).
  */
-export function fetchCelesTrakText(url, parse) {
-  return fetchCelesTrak(url, parse, false);
+export function fetchCelesTrakText(url, parse, { headBytes = null } = {}) {
+  return fetchCelesTrak(url, parse, false, headBytes);
+}
+
+/** The first `bytes` of an answer, for a server that sends more than was asked for. */
+async function readHead(reply, bytes) {
+  const reader = reply.body.getReader();
+  const decoder = new TextDecoder();
+  let text = '', left = bytes;
+  while (left > 0) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    text += decoder.decode(value.subarray(0, left), { stream: true });
+    left -= value.length;
+  }
+  await reader.cancel();
+  return text;
 }
 
 // For an unknown object CelesTrak answers 200 with plain text: "No GP data
@@ -67,7 +83,7 @@ function parseJsonList(text, allowEmpty) {
   return records;
 }
 
-async function fetchCelesTrak(url, parse, allowEmpty) {
+async function fetchCelesTrak(url, parse, allowEmpty, headBytes = null) {
   const saved = await readCache(url, parse, allowEmpty);
   if (saved && Date.now() - saved.fetchedAt < MAX_AGE_MS) {
     return { records: saved.records, fetchedAt: new Date(saved.fetchedAt), fromCache: true, stale: false };
@@ -77,9 +93,9 @@ async function fetchCelesTrak(url, parse, allowEmpty) {
     return { records: saved.records, fetchedAt: new Date(saved.fetchedAt), fromCache: true, stale: true };
   }
   try {
-    const reply = await fetch(url);
+    const reply = await fetch(url, headBytes ? { headers: { Range: `bytes=0-${headBytes - 1}` } } : undefined);
     if (!reply.ok) throw new Error(`CelesTrak answered ${reply.status}`);
-    const text = await reply.text();
+    const text = headBytes ? await readHead(reply, headBytes) : await reply.text();
     const records = parse(text, allowEmpty);
     const fetchedAt = Date.now();
     await writeCache(url, text, fetchedAt);

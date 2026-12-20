@@ -90,6 +90,7 @@ export class ConjunctionsPanel {
       : `SOCRATES run of ${day(run.asOf)} checked ${run.primaries?.toLocaleString() ?? '?'} working satellites against `
         + `${run.secondaries?.toLocaleString() ?? '?'} other objects: ${run.total?.toLocaleString() ?? '?'} approaches under ${run.thresholdKm ?? 5} km, ${day(run.start)} to ${day(run.stop)}.`
         + (stale ? ' (Saved copy: CelesTrak could not be reached.)' : '');
+    if (records.leftOut) this.run.textContent += ' Pairs that travel together (docked craft, formations) are left out.';
     this.items = shown.map((c) => this.item(c));
     this.list.replaceChildren(...this.items.map((i) => i.li));
     if (this.picked && !shown.some((c) => same(c, this.picked))) this.clearDetail();
