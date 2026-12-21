@@ -8,6 +8,9 @@
 ![Vite](https://img.shields.io/badge/Vite-6-646CFF?logo=vite&logoColor=white)
 ![Orbit model](https://img.shields.io/badge/orbits-SGP4-ffd166)
 ![Data](https://img.shields.io/badge/data-CelesTrak-2b5ea8)
+[![Deploy](https://github.com/UM00/Live-Satellite-Tracker/actions/workflows/pages.yml/badge.svg)](https://github.com/UM00/Live-Satellite-Tracker/actions/workflows/pages.yml)
+
+### [▶ Try it live](https://um00.github.io/Live-Satellite-Tracker/)
 
 <img src="docs/images/hero.jpg" alt="The tracker: Earth at night with the ISS over London, thousands of Starlinks around it, a sky chart and a list of passes" width="100%">
 
@@ -95,6 +98,8 @@ Whatever you pick gets the same treatment as the ISS: passes, sky chart, crossin
 <br clear="both">
 
 ## Run it
+
+Open **[um00.github.io/Live-Satellite-Tracker](https://um00.github.io/Live-Satellite-Tracker/)**, or run it yourself:
 
 You need [Node.js](https://nodejs.org) 20 or newer.
 
