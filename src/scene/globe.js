@@ -40,17 +40,26 @@ export class Globe {
     this.group.add(this.air);
 
     // Textures arrive in the background; until then the globe is plain blue.
+    // The day map first, on its own, so it isn't sharing the connection; then
+    // the night lights and clouds. WebP: about a third of the size of JPEG.
+    // `ready` settles when the day map is on (or failed): the moment to start
+    // the big downloads (main.js).
     const url = (name) => `${textureBase}${name}`;
-    loadTexture(url('2k_earth_daymap.jpg')).then((tex) => {
+    const day = loadTexture(url('2k_earth_daymap.webp')).then((tex) => {
       const m = this.spin.material;
       m.map = tex; m.color.set(0xffffff); m.needsUpdate = true;
     });
-    loadTexture(url('2k_earth_nightmap.jpg')).then((tex) => {
+    this.ready = day.catch((err) => console.error('Could not load the map of Earth:', err));
+    this.ready.then(() => this.loadExtras(sphere, url));
+  }
+
+  loadExtras(sphere, url) {
+    loadTexture(url('2k_earth_nightmap.webp')).then((tex) => {
       this.night = new THREE.Mesh(sphere, nightLights(tex));
       this.night.scale.setScalar(1.001);
       this.spin.add(this.night);
     });
-    loadTexture(url('2k_earth_clouds.jpg'), false).then((tex) => {
+    loadTexture(url('2k_earth_clouds.webp'), false).then((tex) => {
       // White where the picture is bright, see-through where it is dark.
       const clouds = new THREE.Mesh(sphere, new THREE.MeshLambertMaterial({
         color: 0xffffff, alphaMap: tex, transparent: true, depthWrite: false, opacity: 0.85,

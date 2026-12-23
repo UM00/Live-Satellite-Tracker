@@ -176,6 +176,7 @@ Run the tests with `npm test`.
 | `src/scene/looks.js` | Night-lights and atmosphere shaders (from the Solar System Simulator) |
 | `src/clock.js` | Simulated time that can run faster than real time |
 | `src/data/celestrak.js` | Orbit data (GP) and catalogue records (SATCAT) from CelesTrak, cached 2 h in the browser's Cache API (CelesTrak's rule) |
+| `src/data/csv.js` | Reads CelesTrak's CSV answers: Starlink comes as CSV, well under half the size of the JSON |
 | `src/data/socrates.js` | SOCRATES close-approach predictions (HTML table) and the orbit data each used (CSV) |
 | `src/data/catalog.js` | Search box input, result ranking, SATCAT codes in words, brightness guessed from radar size |
 | `src/orbit/satellite.js` | One satellite: SGP4 position, ground point, data age (via `satellite.js`) |
@@ -214,6 +215,9 @@ Run the tests with `npm test`.
 - **Rebuilding the star data:** `src/data/stars.json` was converted from the Solar System Simulator's download with
   `node scripts/build-stars.mjs "../Solar System Simulator/data/sky/bright_stars.json"`.
 - **Test data:** `tests/fixtures/socrates` holds real SOCRATES answers and the orbit data behind them.
+- **What loads when:** the globe, Three.js (in its own file) and the famous satellites come first. The star catalogue and
+  then Starlink follow once the day map is on screen. The Sun/Moon crossings, close approaches and search panels each bring
+  their own code with `import()` the first time they're opened. See the top of `src/main.js`.
 
 </details>
 

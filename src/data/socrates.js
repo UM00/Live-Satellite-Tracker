@@ -27,6 +27,9 @@
 // smaller scale. Pairs that travel together are left out (travelTogether).
 
 import { fetchCelesTrakText } from './celestrak.js';
+import { csvLine, parseOmmCsv } from './csv.js';
+
+export { parseOmmCsv };
 
 const BASE = 'https://celestrak.org/SOCRATES';
 
@@ -150,21 +153,6 @@ export function parseSocratesTable(html) {
 }
 
 // ---------------------------------------------------------------- reading the CSV files
-/** One CSV line -> fields (RFC 4180: "quoted, with "" inside"). */
-function csvLine(line) {
-  const out = [];
-  let field = '', quoted = false;
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i];
-    if (quoted) {
-      if (c === '"' && line[i + 1] === '"') { field += '"'; i++; } else if (c === '"') quoted = false; else field += c;
-    } else if (c === '"') quoted = true;
-    else if (c === ',') { out.push(field); field = ''; } else field += c;
-  }
-  out.push(field);
-  return out;
-}
-
 /**
  * The start of a SOCRATES results file -> the same records as the HTML table.
  * The last line is dropped unless it is complete (it may be cut off).
@@ -191,15 +179,3 @@ export function parseSocratesCsv(text) {
   });
 }
 
-const TEXT_FIELDS = new Set(['OBJECT_NAME', 'OBJECT_ID', 'EPOCH', 'CLASSIFICATION_TYPE']);
-
-/** OMM as CSV (a header line, then one line per object) -> the same records as the JSON. */
-export function parseOmmCsv(text) {
-  const lines = text.trim().split(/\r?\n/).filter((l) => l.trim());
-  const head = csvLine(lines[0] ?? '');
-  if (!head.includes('MEAN_MOTION') || !head.includes('NORAD_CAT_ID')) throw new Error(`SOCRATES data: ${text.slice(0, 80)}`);
-  return lines.slice(1).map((line) => {
-    const cells = csvLine(line);
-    return Object.fromEntries(head.map((key, i) => [key, TEXT_FIELDS.has(key) ? cells[i] : Number(cells[i])]));
-  });
-}

@@ -1,4 +1,11 @@
 // main.js - sets up the 3D view and runs the frame loop.
+//
+// WHAT LOADS WHEN (to get the globe on screen fast on a slow connection):
+//   at once        Three.js, the globe, the famous satellites, passes
+//   globe is up    the star catalogue and sky chart (~70 KB), then Starlink
+//                  (the biggest download: ~11,000 orbits, as CSV)
+//   when opened    Sun/Moon crossings, close approaches, search: each folding
+//                  panel brings its own code (import()) the first time it opens
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -7,23 +14,14 @@ import { gmst } from './astro/sidereal.js';
 import { sunDirection, sunRaDec } from './astro/sun.js';
 import { toSceneXYZ } from './astro/frames.js';
 import { Globe } from './scene/globe.js';
-import { starfield } from './scene/stars.js';
-import { fetchGP, fetchSatcat } from './data/celestrak.js';
+import { fetchGP, fetchGPcsv, fetchSatcat, forgetGP } from './data/celestrak.js';
 import { aboutText, stdMagFromRcs } from './data/catalog.js';
 import { Satellite } from './orbit/satellite.js';
 import { SatelliteView } from './scene/satelliteView.js';
 import { compass, findPasses, makeObserver, skyAt, sunLook, swarmInSky } from './orbit/passes.js';
-import { SkyChart } from './ui/skyChart.js';
-import { landmarkNear, nightSky } from './astro/nightSky.js';
 import { fmtMag } from './orbit/brightness.js';
 import { FAMOUS } from './orbit/famous.js';
 import { PassesPanel } from './ui/passesPanel.js';
-import { TransitsPanel } from './ui/transitsPanel.js';
-import { SearchPanel } from './ui/searchPanel.js';
-import { ConjunctionsPanel } from './ui/conjunctionsPanel.js';
-import { fetchConjunctionData, fetchConjunctions } from './data/socrates.js';
-import { closestApproach } from './orbit/conjunction.js';
-import { findTransits } from './orbit/transits.js';
 import { SwarmView } from './scene/swarmView.js';
 import { SHELLS, meanAltitudeKm, shellOf } from './orbit/starlink.js';
 
@@ -45,11 +43,32 @@ controls.enablePan = false;
 controls.minDistance = 1.15;   // just above the clouds
 controls.maxDistance = 70;     // geostationary orbit is at 6.6 Earth radii; Chandra reaches 22
 
-scene.add(starfield(new Date()));
 const globe = new Globe(scene, `${import.meta.env.BASE_URL}textures/`);
 const clock = new SimClock();
 
 // ---------------------------------------------------------------- helpers
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** import() once, on first use; after a failure (offline, say) the next call tries again. */
+function once(load) {
+  let promise = null;
+  return () => (promise ??= load().catch((err) => { promise = null; throw err; }));
+}
+
+// Folding panels remember whether you left them open (saved in this browser).
+const OPEN_KEY = 'tracker:open';
+function rememberOpen(box) {
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(OPEN_KEY)) ?? {}; } catch { /* ignore */ }
+  if (typeof saved[box.id] === 'boolean') box.open = saved[box.id];
+  box.addEventListener('toggle', () => {
+    try {
+      const now = JSON.parse(localStorage.getItem(OPEN_KEY)) ?? {};
+      localStorage.setItem(OPEN_KEY, JSON.stringify({ ...now, [box.id]: box.open }));
+    } catch { /* full or blocked */ }
+  });
+}
+
 const sunScene = new THREE.Vector3();
 function sunInScene(date) {
   return sunScene.fromArray(toSceneXYZ(sunDirection(date))).normalize();
@@ -205,15 +224,15 @@ function attach(entry, record) {
 }
 
 const famousList = document.getElementById('famous-list');
-for (const info of FAMOUS) {
+const famousLoaded = FAMOUS.map((info) => {
   const entry = addEntry(info, famousList);
-  fetchGP({ CATNR: info.id })
+  return fetchGP({ CATNR: info.id })
     .then(({ records }) => attach(entry, records[0]))
     .catch((err) => {
       entry.button.title = `${info.name}: could not download its orbit`;
       console.error(`Could not load ${info.name} (catalogue ${info.id}) from CelesTrak:`, err);
     });
-}
+});
 
 function setFocus(key) {
   const entry = tracked.get(key);
@@ -239,10 +258,13 @@ function setFocus(key) {
   passesPanel.setSatellite(info.label, info.nakedEye);
   passWindow = null;                               // re-plan passes for this satellite
   checkPasses(clock.now());
-  transitsPanel.setSatellite(info.label);
+  if (transitsPanel) transitsPanel.setSatellite(info.label);
+  else transitsBox.querySelector('.tr-title').textContent = `${info.label} in front of the Sun or Moon`;
   transitWindow = null;
-  conjPanel.setFocusLabel(info.label);
-  if (conjPanel.mode.value === 'FOCUS') loadConjunctions();
+  if (conjPanel) {
+    conjPanel.setFocusLabel(info.label);
+    if (conjPanel.mode.value === 'FOCUS') loadConjunctions();
+  }
 }
 
 // ---------------------------------------------------------------- any satellite, searched for
@@ -254,10 +276,23 @@ const MAX_PICKS = 8;
 const PICK_COLORS = [0x74c0fc, 0xffe066, 0xf783ac, 0x96f2d7, 0xffa94d, 0xb197fc, 0xa9e34b, 0xff8787];
 const picksTitle = document.getElementById('picks-title');
 const picksList = document.getElementById('picks-list');
-const searchPanel = new SearchPanel(
-  document.getElementById('search-form'), document.getElementById('search-status'),
-  document.getElementById('search-results'), (record) => pickFromCatalog(record),
-);
+// The search box's code arrives the first time you click into it (or press Find).
+const searchForm = document.getElementById('search-form');
+const searchStatus = document.getElementById('search-status');
+let searchPanel = null;
+const loadSearch = once(() => import('./ui/searchPanel.js').then(({ SearchPanel }) => {
+  searchForm.removeEventListener('submit', searchBeforeLoaded);
+  searchPanel = new SearchPanel(searchForm, searchStatus, document.getElementById('search-results'), (record) => pickFromCatalog(record));
+  return searchPanel;
+}));
+function searchBeforeLoaded(e) {
+  e.preventDefault();
+  searchStatus.textContent = 'One moment…';
+  loadSearch().then((panel) => panel.search(panel.input.value))
+    .catch((err) => { searchStatus.textContent = `Could not load the search (${err.message}). Try again.`; });
+}
+searchForm.addEventListener('submit', searchBeforeLoaded);
+searchForm.querySelector('input').addEventListener('focus', () => loadSearch().catch(() => { /* reported on submit */ }));
 
 const picks = () => [...tracked.values()].filter((e) => e.info.catalog);
 
@@ -289,20 +324,20 @@ async function pickFromCatalog(record, { quiet = false } = {}) {
     if (!quiet && known.view) {
       setFocus(known.info.key);
       if (!following) followButton.click();
-      searchPanel.say(`${known.info.name} is already shown: now in focus.`);
+      searchPanel?.say(`${known.info.name} is already shown: now in focus.`);
     }
     return;
   }
   const info = infoFromCatalog(record);
   const entry = addEntry(info, picksList, () => removePick(info.key));
   showPicks();
-  if (!quiet) searchPanel.say(`Downloading the orbit of ${info.name}…`);
+  if (!quiet) searchPanel?.say(`Downloading the orbit of ${info.name}…`);
   try {
     const { records } = await fetchGP({ CATNR: id }, { allowEmpty: true });
     if (!tracked.has(info.key)) return;            // removed while loading
     if (!records.length) {
       removePick(info.key);
-      if (!quiet) searchPanel.say(`CelesTrak publishes no current orbit for ${info.name}. Some objects (classified ones, or ones that are lost or not yet identified) have none.`, true);
+      if (!quiet) searchPanel?.say(`CelesTrak publishes no current orbit for ${info.name}. Some objects (classified ones, or ones that are lost or not yet identified) have none.`, true);
       return;
     }
     attach(entry, records[0]);
@@ -312,11 +347,11 @@ async function pickFromCatalog(record, { quiet = false } = {}) {
       setFocus(info.key);
       if (!following) followButton.click();
       const shape = entry.view.sat.orbitShape();
-      searchPanel.say(`Showing ${info.name}: ${Math.round((shape.perigeeKm + shape.apogeeKm) / 2).toLocaleString()} km up, once round every ${entry.view.sat.periodMinutes < 120 ? `${entry.view.sat.periodMinutes.toFixed(0)} min` : `${(entry.view.sat.periodMinutes / 60).toFixed(1)} h`}.`);
+      searchPanel?.say(`Showing ${info.name}: ${Math.round((shape.perigeeKm + shape.apogeeKm) / 2).toLocaleString()} km up, once round every ${entry.view.sat.periodMinutes < 120 ? `${entry.view.sat.periodMinutes.toFixed(0)} min` : `${(entry.view.sat.periodMinutes / 60).toFixed(1)} h`}.`);
     }
   } catch (err) {
     removePick(info.key);
-    if (!quiet) searchPanel.say(`Could not download the orbit of ${info.name} (${err.message}).`, true);
+    if (!quiet) searchPanel?.say(`Could not download the orbit of ${info.name} (${err.message}).`, true);
     console.error(`Could not load catalogue ${id}:`, err);
   }
 }
@@ -423,10 +458,12 @@ function refreshPasses(now) {
   // Search from 20 min back, so a pass already under way is listed with its real start.
   const passes = findPasses(sat, observer, new Date(now.getTime() - 20 * 60 * 1000), PASS_DAYS * 24)
     .filter((p) => p.set.time > now);
-  // Something to find each pass by: what's near where it appears, and near its highest point.
+  // Something to find each pass by: what's near where it appears, and near its highest point
+  // (once the star catalogue is here: it is re-planned then).
   for (const p of passes) {
     const v = p.visible;
-    if (!v) continue;
+    if (!v || !skyLib) continue;
+    const { landmarkNear, nightSky } = skyLib;
     v.startNear = landmarkNear(nightSky(observer, v.start.time, { starLimit: 2.6 }), v.start);
     v.topNear = landmarkNear(nightSky(observer, v.top.time, { starLimit: 2.6 }), v.top);
   }
@@ -456,9 +493,23 @@ function checkPasses(now) {
 const TRANSIT_DAYS = 10;
 const LOW_ORBIT_MINUTES = 130;       // the ISS's is 93; above ~2,000 km a satellite is too small to see on the disc
 const transitsBox = document.getElementById('transits');
-const transitsPanel = new TransitsPanel(transitsBox);
 const transitKm = document.getElementById('tr-km');
 let transitWindow = null;            // { from, until }: like passWindow
+let transitsPanel = null;            // these two arrive when the panel is first opened
+let findTransits = null;
+const loadTransits = once(() => Promise.all([import('./ui/transitsPanel.js'), import('./orbit/transits.js')]).then(([ui, orbit]) => {
+  transitsPanel = new ui.TransitsPanel(transitsBox);
+  findTransits = orbit.findTransits;
+  if (focus) transitsPanel.setSatellite(focus.info.label);
+  transitWindow = null;
+}));
+function openTransits() {
+  if (!transitsBox.open) return;
+  loadTransits().then(() => checkTransits(clock.now())).catch((err) => {
+    transitsBox.querySelector('.tr-headline').textContent = `Could not load this panel (${err.message}). Close and open it to try again.`;
+    console.error('Transits panel:', err);
+  });
+}
 
 function refreshTransits(now) {
   if (!focus) return;
@@ -478,12 +529,14 @@ function refreshTransits(now) {
 }
 
 function checkTransits(now) {
-  if (!transitsBox.open) return;
+  if (!transitsBox.open || !transitsPanel) return;
   const t = now.getTime();
   if (!transitWindow || t < transitWindow.from - 1000 || t > transitWindow.until) refreshTransits(now);
 }
 transitKm.addEventListener('change', () => { transitWindow = null; checkTransits(clock.now()); });
-transitsBox.addEventListener('toggle', () => checkTransits(clock.now()));
+transitsBox.addEventListener('toggle', openTransits);
+rememberOpen(transitsBox);
+openTransits();
 
 // ---------------------------------------------------------------- Starlink
 // The whole constellation: ~11,000 satellites, positions computed in a worker
@@ -496,8 +549,30 @@ const starlinkPicked = document.getElementById('starlink-picked');
 const tooltip = document.getElementById('tooltip');
 const nf = new Intl.NumberFormat();
 
-fetchGP({ GROUP: 'starlink' })
-  .then(({ records }) => {
+// The biggest download (~11,000 orbits), so it waits until the globe and the
+// famous satellites are up (or 5 s), and until Starlink is switched on. CSV is
+// well under half the size of JSON; if it fails, a copy saved as JSON by an
+// older version of the page still works.
+const loadStarlink = once(async () => {
+  try {
+    const { records } = await fetchGPcsv({ GROUP: 'starlink' });
+    forgetGP({ GROUP: 'starlink' });             // the 4.7 MB JSON an older version saved
+    return records;
+  } catch (err) {
+    console.warn('Starlink as CSV failed; trying JSON.', err);
+    return (await fetchGP({ GROUP: 'starlink' })).records;
+  }
+});
+let firstThingsLoaded = false;
+Promise.race([Promise.allSettled([globe.ready, ...famousLoaded]), wait(5000)]).then(() => {
+  firstThingsLoaded = true;
+  loadSky().catch((err) => console.error('Could not load the star catalogue:', err));
+  wantStarlink();
+});
+function wantStarlink() {
+  if (!firstThingsLoaded || !starlinkOn.checked || starlink) return;
+  loadStarlink().then((records) => {
+    if (starlink) return;
     starlink = new SwarmView(scene, records, shellOf);
     starlink.setVisible(starlinkOn.checked);
     // The legend: one line per shell, with how many satellites are in it.
@@ -508,13 +583,14 @@ fetchGP({ GROUP: 'starlink' })
       li.innerHTML = `<span class="dot" style="background:#${sh.color.toString(16).padStart(6, '0')}"></span>${sh.label}<span class="n">${nf.format(counts.get(sh))}</span>`;
       return li;
     }));
-  })
-  .catch((err) => {
+  }).catch((err) => {
     starlinkCount.textContent = '(could not download)';
     console.error('Could not load Starlink from CelesTrak:', err);
   });
+}
 
 starlinkOn.addEventListener('change', () => {
+  wantStarlink();
   starlink?.setVisible(starlinkOn.checked);
   if (!starlinkOn.checked) { pick(-1); tooltip.hidden = true; }
 });
@@ -574,18 +650,28 @@ function pick(index) {
 // the two in the last minutes, with "Watch it happen" to jump there.
 const CONJ_RELOAD_MS = 2 * 60 * 60 * 1000;     // as often as CelesTrak allows; a run lasts a week
 const conjBox = document.getElementById('conjunctions');
-const conjPanel = new ConjunctionsPanel(conjBox, {
-  onMode: () => { conjLoaded = null; clearEncounter(); loadConjunctions(); },
-  onPick: (c) => pickConjunction(c),
-  onWatch: (c, ca) => watchConjunction(ca),
-  onTrack: (id) => { searchPanel.input.value = String(id); searchPanel.search(String(id)); },
-});
+let conjPanel = null;                // these arrive when the panel is first opened
+let socrates = null;                 // socrates.js
+let closestApproach = null;
+const loadConjCode = once(() => Promise.all([
+  import('./ui/conjunctionsPanel.js'), import('./data/socrates.js'), import('./orbit/conjunction.js'),
+]).then(([ui, data, orbit]) => {
+  socrates = data;
+  closestApproach = orbit.closestApproach;
+  conjPanel = new ui.ConjunctionsPanel(conjBox, {
+    onMode: () => { conjLoaded = null; clearEncounter(); loadConjunctions(); },
+    onPick: (c) => pickConjunction(c),
+    onWatch: (c, ca) => watchConjunction(ca),
+    onTrack: (id) => loadSearch().then((panel) => { panel.input.value = String(id); panel.search(String(id)); }),
+  });
+  if (focus) conjPanel.setFocusLabel(focus.info.label);
+}));
 let conjLoaded = null;               // { key, at }: what the list shows, and when it was loaded
 let encounter = null;                // { c, sats, views, marker, line, ca }
 let encounterToken = null;           // the latest pick, so a slow download for an older pick is dropped
 
 async function loadConjunctions() {
-  if (!conjBox.open) return;
+  if (!conjBox.open || !conjPanel) return;
   const mode = conjPanel.mode.value;
   const forFocus = mode === 'FOCUS';
   if (forFocus && !focus) { conjPanel.message('Waiting for the satellite in focus…'); return; }
@@ -595,7 +681,7 @@ async function loadConjunctions() {
   if (conjLoaded?.key !== key) conjPanel.message('Asking SOCRATES…');   // a new list (a reload keeps the old one showing)
   conjLoaded = { key, at: Date.now() };
   try {
-    const { records, stale } = await fetchConjunctions(query);
+    const { records, stale } = await socrates.fetchConjunctions(query);
     if (conjLoaded?.key !== key) return;            // the choice changed meanwhile
     conjPanel.show(records, { now: clock.now(), stale, focusLabel: forFocus ? focus.info.label : null });
   } catch (err) {
@@ -628,7 +714,7 @@ async function pickConjunction(c) {
   encounterToken = token;
   // The orbit data SOCRATES used, and the newest: one small request each, saved 2 h.
   const [used, newA, newB] = await Promise.all([
-    fetchConjunctionData(c.a.id, c.b.id).then((r) => r.records).catch((err) => { console.warn('SOCRATES data:', err); return null; }),
+    socrates.fetchConjunctionData(c.a.id, c.b.id).then((r) => r.records).catch((err) => { console.warn('SOCRATES data:', err); return null; }),
     ...[c.a.id, c.b.id].map((id) => fetchGP({ CATNR: id }, { allowEmpty: true }).then((r) => r.records[0] ?? null).catch(() => null)),
   ]);
   if (encounterToken !== token) return;
@@ -700,18 +786,37 @@ function watchConjunction(ca) {
   if (encounter) camera.position.copy(encounter.marker.position).setLength(encounter.marker.position.length() + 0.9);
 }
 
-conjBox.addEventListener('toggle', () => { if (conjBox.open) loadConjunctions(); else clearEncounter(); });
+function openConjunctions() {
+  if (!conjBox.open) { clearEncounter(); return; }
+  loadConjCode().then(loadConjunctions).catch((err) => {
+    conjBox.querySelector('.cj-run').textContent = `Could not load this panel (${err.message}). Close and open it to try again.`;
+    console.error('Close-approaches panel:', err);
+  });
+}
+conjBox.addEventListener('toggle', openConjunctions);
+rememberOpen(conjBox);
 
 function checkConjunctions(now) {
-  if (!conjBox.open) return;
+  if (!conjBox.open || !conjPanel) return;
   if (conjLoaded && Date.now() - conjLoaded.at > CONJ_RELOAD_MS) loadConjunctions();
   conjPanel.tick(now);
 }
-loadConjunctions();
+openConjunctions();
 
 // ---------------------------------------------------------------- your sky (the round chart)
+// The star catalogue (5,080 stars) arrives just after the globe, with the
+// chart and the stars behind the globe; passes then get their landmarks.
 const skyBox = document.getElementById('sky');
-const skyChart = new SkyChart(document.getElementById('sky-canvas'));
+let skyLib = null;                   // { nightSky, landmarkNear } (nightSky.js)
+let skyChart = null;
+const loadSky = once(() => Promise.all([import('./astro/nightSky.js'), import('./ui/skyChart.js'), import('./scene/stars.js')])
+  .then(([night, chart, stars]) => {
+    skyLib = night;
+    skyChart = new chart.SkyChart(document.getElementById('sky-canvas'));
+    scene.add(stars.starfield(new Date()));
+    passWindow = null;                // re-plan, with "right by Mizar" this time
+  }));
+rememberOpen(skyBox);
 const skyNow = document.getElementById('sky-now');
 let skyPath = null;                  // { key, points, ... }: the drawn pass, kept until the pass changes
 const timeFmt = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
@@ -719,6 +824,7 @@ const timeFmt = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2
 // Hover over the chart to name what's there.
 const skyCanvas = document.getElementById('sky-canvas');
 skyCanvas.addEventListener('pointermove', (e) => {
+  if (!skyChart) return;
   const box = skyCanvas.getBoundingClientRect();
   const text = skyChart.hitTest(e.clientX - box.left, e.clientY - box.top);
   tooltip.hidden = !text;
@@ -751,7 +857,7 @@ function samplePass(pass, sat) {
 }
 
 function updateSky(now, gmstRad) {
-  if (!skyBox.open) return;                        // folded away: skip the work
+  if (!skyBox.open || !skyChart) return;                        // folded away: skip the work
   if (!observer) {
     skyChart.draw({ message: 'Share your location, or type it in on the left, to see your sky.' });
     skyNow.textContent = '';
@@ -775,7 +881,7 @@ function updateSky(now, gmstRad) {
     const { azEl, index } = swarmInSky(starlink.positionAttr.array, observer, gmstRad, 0);
     starlinks = { azEl, lit: index.map((i) => starlink.lit[i] === 1) };
   }
-  skyChart.draw({ sun: sunLook(observer, now), path, sats, starlinks, night: nightSky(observer, now, { starLimit: 5 }) });
+  skyChart.draw({ sun: sunLook(observer, now), path, sats, starlinks, night: skyLib.nightSky(observer, now, { starLimit: 5 }) });
 
   // One line in words about the satellite in focus.
   if (!focus) { skyNow.textContent = ''; return; }

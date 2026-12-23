@@ -19,6 +19,8 @@
 // (localStorage holds only ~5 MB in total, and Starlink alone is 4.7 MB: saving
 // it there would silently fail and we'd download it again on every reload.)
 
+import { parseOmmCsv } from './csv.js';
+
 const GP_URL = 'https://celestrak.org/NORAD/elements/gp.php';
 const SATCAT_URL = 'https://celestrak.org/satcat/records.php';
 const MAX_AGE_MS = 2 * 60 * 60 * 1000;
@@ -33,6 +35,21 @@ const CACHE_NAME = 'celestrak-v1';
  */
 export function fetchGP(query, { allowEmpty = false } = {}) {
   return fetchCelesTrak(`${GP_URL}?${new URLSearchParams({ ...query, FORMAT: 'json' })}`, parseJsonList, allowEmpty);
+}
+
+/**
+ * The same records as fetchGP, downloaded as CSV: for a big group (Starlink,
+ * ~11,000 satellites) well under half the bytes of the JSON.
+ */
+export function fetchGPcsv(query) {
+  return fetchCelesTrak(`${GP_URL}?${new URLSearchParams({ ...query, FORMAT: 'csv' })}`, parseOmmCsv, false);
+}
+
+/** Delete a saved answer (e.g. one superseded by fetchGPcsv), to free the space in the browser. */
+export async function forgetGP(query) {
+  try {
+    if ('caches' in globalThis) await (await caches.open(CACHE_NAME)).delete(`${GP_URL}?${new URLSearchParams({ ...query, FORMAT: 'json' })}`);
+  } catch { /* nothing to free */ }
 }
 
 /**
