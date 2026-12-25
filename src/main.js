@@ -584,7 +584,12 @@ function wantStarlink() {
       return li;
     }));
   }).catch((err) => {
-    starlinkCount.textContent = '(could not download)';
+    // 403: CelesTrak's limit of one download every 2 hours, which counts per
+    // network (IP address), so another browser on the same network can use it up.
+    starlinkCount.textContent = err.status === 403 ? '(not available right now)' : '(could not download)';
+    starlinkPicked.textContent = err.status === 403
+      ? 'CelesTrak allows one Starlink download every 2 hours per network, and it has already been used from yours. Try again later.'
+      : 'CelesTrak could not be reached. Check your connection and reload the page.';
     console.error('Could not load Starlink from CelesTrak:', err);
   });
 }

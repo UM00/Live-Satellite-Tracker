@@ -111,7 +111,7 @@ async function fetchCelesTrak(url, parse, allowEmpty, headBytes = null) {
   }
   try {
     const reply = await fetch(url, headBytes ? { headers: { Range: `bytes=0-${headBytes - 1}` } } : undefined);
-    if (!reply.ok) throw new Error(`CelesTrak answered ${reply.status}`);
+    if (!reply.ok) throw Object.assign(new Error(`CelesTrak answered ${reply.status}`), { status: reply.status });
     const text = headBytes ? await readHead(reply, headBytes) : await reply.text();
     const records = parse(text, allowEmpty);
     const fetchedAt = Date.now();

@@ -1,7 +1,7 @@
 {
   "name": "live-satellite-tracker",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "type": "module",
   "description": "The ISS, Hubble and Starlink drawn where they are right now, with pass predictions for your location.",
   "scripts": {
