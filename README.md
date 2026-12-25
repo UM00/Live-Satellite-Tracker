@@ -26,6 +26,7 @@
 - ☀️ **Sun and Moon crossings** of the ISS, and how far to travel to see one
 - 🔎 **Search** for anything in the catalogue, down to old rocket stages
 - 💥 **Close approaches** between objects in orbit, with a live countdown
+- 🧩 **Debris clouds** from three famous break-ups, and how they spread round Earth
 
 It all runs in your browser. There's no account or API key, and **your location never leaves your machine**.
 
@@ -83,6 +84,15 @@ Terra and an Orbcomm satellite, 86 seconds before they pass 4.9 km apart at **13
 come from CelesTrak's SOCRATES. The tracker works each one out again from the newest orbit data, which is often
 humbling: one "8 m" miss turned into 17 km a few hours later. Craft docked to the ISS and satellites flying in
 formation are left out: they are always close, but never a near miss.
+
+### See what a collision leaves behind
+
+<img src="docs/images/debris.jpg" alt="The pieces of Fengyun-1C wrapped all the way round Earth, with re-entries per year and a Gabbard diagram" width="100%">
+
+The 2,304 pieces of Fengyun-1C still in orbit, 19 years after China destroyed it with a missile. Pick a break-up
+(Fengyun-1C, Iridium 33 and Cosmos 2251, or Cosmos 1408) to draw its pieces and see what became of them. Earth's
+bulging equator turned their orbit planes at different rates until the cloud wrapped all the way round. The re-entries
+per year rise and fall with the Sun's 11-year cycle. Cosmos 1408, broken up at 480 km, was 96% gone in two years.
 
 ### Find anything
 
@@ -176,6 +186,7 @@ Run the tests with `npm test`.
 | `src/scene/looks.js` | Night-lights and atmosphere shaders (from the Solar System Simulator) |
 | `src/clock.js` | Simulated time that can run faster than real time |
 | `src/data/celestrak.js` | Orbit data (GP) and catalogue records (SATCAT) from CelesTrak, cached 2 h in the browser's Cache API (CelesTrak's rule) |
+| `src/data/debris.js` | The three break-ups, and their pieces: orbits (GP) and the full catalogue (SATCAT), matched by name |
 | `src/data/csv.js` | Reads CelesTrak's CSV answers: Starlink comes as CSV, well under half the size of the JSON |
 | `src/data/socrates.js` | SOCRATES close-approach predictions (HTML table) and the orbit data each used (CSV) |
 | `src/data/catalog.js` | Search box input, result ranking, SATCAT codes in words, brightness guessed from radar size |
@@ -190,7 +201,9 @@ Run the tests with `npm test`.
 | `src/astro/moon.js` | The Moon (Meeus ch. 47, ELP-2000/82 series, ~3″ in SGP4's TEME frame), its phase; parallax from your spot |
 | `src/astro/nutation.js` | Nutation, the TEME frame and Terrestrial Time: the small corrections a transit needs |
 | `src/orbit/transits.js` | ISS crossing the Sun or Moon: the centre line on the ground, strip width, duration, where to go |
+| `src/orbit/debris.js` | What became of the pieces: re-entries per year, orbit heights, how fast each plane turns (J2) |
 | `src/orbit/conjunction.js` | Closest approach of two satellites to microseconds, the miss in up/along/across, the encounter plane |
+| `src/ui/debrisPanel.js` | The debris panel: the story, the re-entries chart and the Gabbard diagram |
 | `src/ui/conjunctionsPanel.js` | Close-approach list with countdowns, the worked-out approach, and the encounter-plane picture |
 | `src/ui/searchPanel.js` | "Find any satellite": search on Enter, results list (names set as text, never HTML) |
 | `src/ui/transitsPanel.js` | The crossings list, a telescope view of the disc, and a map of the strip (no map tiles: nothing leaves the browser) |

@@ -18,9 +18,11 @@ export class SwarmView {
    * @param {THREE.Scene} scene
    * @param {object[]} records   CelesTrak records (celestrak.js)
    * @param {(record) => {color:number}} colorOf  e.g. starlink.shellOf
+   * @param {{size?: number}} [options]  size: dot size in pixels
    */
-  constructor(scene, records, colorOf) {
+  constructor(scene, records, colorOf, { size = 3 } = {}) {
     this.records = records;
+    this.dim = 1;                 // 1, or less to fade the swarm behind another (setDim)
     this.count = records.length;
     this.litCount = 0;
     this.ready = false;           // true once the first positions have arrived
@@ -41,7 +43,7 @@ export class SwarmView {
     geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 10);
 
     this.points = new THREE.Points(geometry, new THREE.PointsMaterial({
-      size: 3, sizeAttenuation: false, vertexColors: true, map: dotTexture(),
+      size, sizeAttenuation: false, vertexColors: true, map: dotTexture(),
       transparent: true, alphaTest: 0.3, depthWrite: false,
     }));
     this.points.visible = false;
@@ -55,24 +57,46 @@ export class SwarmView {
 
   /** Ask the worker for the positions at `date` (unless it's still busy with the last request). */
   update(date) {
-    if (this.busy || !this.points.visible && this.ready) return;
+    if (!this.worker || this.busy || !this.points.visible && this.ready) return;
     this.busy = true;
     this.worker.postMessage({ type: 'step', time: date.getTime() });
   }
 
   receive({ pos, lit, litCount }) {
+    if (!this.worker) return;                             // disposed meanwhile
     this.busy = false;
     this.positionAttr.array.set(pos);
     this.positionAttr.needsUpdate = true;
-    const col = this.colorAttr.array, base = this.base;
+    this.lit = lit;                                       // 1 = sunlit, per satellite (the sky chart uses it)
+    this.recolor();
+    this.litCount = litCount;
+    if (!this.ready) { this.ready = true; this.points.visible = this.wanted ?? true; }
+  }
+
+  recolor() {
+    if (!this.lit) return;
+    const col = this.colorAttr.array, base = this.base, lit = this.lit;
     for (let i = 0; i < this.count; i++) {
-      const k = lit[i] ? 1 : SHADOW_DIM;
+      const k = (lit[i] ? 1 : SHADOW_DIM) * this.dim;
       col[i * 3] = base[i * 3] * k; col[i * 3 + 1] = base[i * 3 + 1] * k; col[i * 3 + 2] = base[i * 3 + 2] * k;
     }
     this.colorAttr.needsUpdate = true;
-    this.lit = lit;                                       // 1 = sunlit, per satellite (the sky chart uses it)
-    this.litCount = litCount;
-    if (!this.ready) { this.ready = true; this.points.visible = this.wanted ?? true; }
+  }
+
+  /** Fade the whole swarm (true), e.g. so another one stands out in front of it, or bring it back (false). */
+  setDim(on) {
+    this.dim = on ? 0.3 : 1;
+    this.recolor();
+  }
+
+  /** Remove it from the scene and stop its worker. */
+  dispose() {
+    this.worker?.terminate();
+    this.worker = null;
+    this.points.removeFromParent();
+    this.points.geometry.dispose();
+    this.points.material.map?.dispose();
+    this.points.material.dispose();
   }
 
   setVisible(on) {

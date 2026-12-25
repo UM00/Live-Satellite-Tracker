@@ -4,8 +4,8 @@
 //   at once        Three.js, the globe, the famous satellites, passes
 //   globe is up    the star catalogue and sky chart (~70 KB), then Starlink
 //                  (the biggest download: ~11,000 orbits, as CSV)
-//   when opened    Sun/Moon crossings, close approaches, search: each folding
-//                  panel brings its own code (import()) the first time it opens
+//   when opened    Sun/Moon crossings, close approaches, debris, search: each
+//                  folding panel brings its own code (import()) the first time it opens
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -575,6 +575,7 @@ function wantStarlink() {
     if (starlink) return;
     starlink = new SwarmView(scene, records, shellOf);
     starlink.setVisible(starlinkOn.checked);
+    if (debris) starlink.setDim(true);
     // The legend: one line per shell, with how many satellites are in it.
     const counts = new Map();
     for (const r of records) counts.set(shellOf(r), (counts.get(shellOf(r)) ?? 0) + 1);
@@ -597,56 +598,74 @@ function wantStarlink() {
 starlinkOn.addEventListener('change', () => {
   wantStarlink();
   starlink?.setVisible(starlinkOn.checked);
-  if (!starlinkOn.checked) { pick(-1); tooltip.hidden = true; }
+  if (!starlinkOn.checked) { if (picked?.swarm === starlink) pick(null); tooltip.hidden = true; }
 });
 
 // Pointing and clicking. A "raycaster" sends a ray from the camera through the
-// mouse pointer and reports which dots it passes close to.
+// mouse pointer and reports which dots it passes close to. A debris cloud
+// (below), when shown, is in front of Starlink.
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 let pointerDown = null;
-let hoverIndex = -1;
 
+/** The dot under the pointer: { swarm, index }, or null. */
 function satelliteUnder(e) {
   const r = renderer.domElement.getBoundingClientRect();
   pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   raycaster.setFromCamera(pointer, camera);
-  return starlink ? starlink.pick(raycaster, camera) : -1;
+  for (const swarm of [debris?.view, starlink]) {
+    const index = swarm ? swarm.pick(raycaster, camera) : -1;
+    if (index >= 0) return { swarm, index };
+  }
+  return null;
+}
+
+/** One line about a dot: name, height, and which shell or break-up it belongs to. */
+function describeDot({ swarm, index }) {
+  const rec = swarm.records[index];
+  const what = swarm === starlink ? shellOf(rec).label : `from ${debris.event.title} (${debris.event.date.slice(0, 4)})`;
+  return `${rec.OBJECT_NAME} · ${meanAltitudeKm(rec).toFixed(0)} km · ${what}`;
 }
 
 renderer.domElement.addEventListener('pointermove', (e) => {
   if (pointerDown) return;                      // dragging the view: no hover
-  hoverIndex = satelliteUnder(e);
-  tooltip.hidden = hoverIndex < 0;
-  if (hoverIndex >= 0) {
-    const rec = starlink.records[hoverIndex];
-    tooltip.textContent = `${rec.OBJECT_NAME} · ${meanAltitudeKm(rec).toFixed(0)} km · ${shellOf(rec).label}`;
+  const hit = satelliteUnder(e);
+  tooltip.hidden = !hit;
+  if (hit) {
+    tooltip.textContent = describeDot(hit);
     tooltip.style.transform = `translate(${e.clientX + 14}px, ${e.clientY + 12}px)`;
   }
-  renderer.domElement.style.cursor = hoverIndex >= 0 ? 'pointer' : '';
+  renderer.domElement.style.cursor = hit ? 'pointer' : '';
 });
 renderer.domElement.addEventListener('pointerleave', () => { tooltip.hidden = true; });
 renderer.domElement.addEventListener('pointerdown', (e) => { pointerDown = { x: e.clientX, y: e.clientY }; });
 renderer.domElement.addEventListener('pointerup', (e) => {
   const click = pointerDown && Math.hypot(e.clientX - pointerDown.x, e.clientY - pointerDown.y) < 5;
   pointerDown = null;
-  if (click && starlink) pick(satelliteUnder(e));   // a click (not a drag): select, or clear on empty space
+  if (click && (starlink || debris)) pick(satelliteUnder(e));   // a click (not a drag): select, or clear on empty space
 });
 
-// Show one Starlink's orbit and name, like the ISS.
-function pick(index) {
+// Show one dot's orbit and name, like the ISS. (Names come from CelesTrak: set as text.)
+function pick(hit) {
   if (picked) { picked.view.dispose(); picked = null; }
-  if (index < 0) {
-    starlinkPicked.textContent = 'Point at a dot to see which satellite it is; click to show its orbit.';
-    return;
-  }
-  const rec = starlink.records[index];
-  const shell = shellOf(rec);
+  starlinkPicked.textContent = 'Point at a dot to see which satellite it is; click to show its orbit.';
+  debrisPanel?.say('');
+  if (!hit) return;
+  const rec = hit.swarm.records[hit.index];
   const sat = new Satellite(rec);
-  picked = { index, view: new SatelliteView(scene, sat, labelLayer, { color: shell.color, label: rec.OBJECT_NAME }) };
-  const launched = rec.OBJECT_ID?.slice(0, 4);
-  starlinkPicked.innerHTML = `<b>${rec.OBJECT_NAME}</b>: ${shell.label}, ~${meanAltitudeKm(rec).toFixed(0)} km up, `
-    + `one orbit every ${sat.periodMinutes.toFixed(0)} min, launched ${launched} (${rec.OBJECT_ID}). Click empty space to clear.`;
+  const color = hit.swarm === starlink ? shellOf(rec).color : debrisLib.partOf(debris.event, rec.OBJECT_NAME)?.part.color ?? 0xffffff;
+  picked = { swarm: hit.swarm, view: new SatelliteView(scene, sat, labelLayer, { color, label: rec.OBJECT_NAME }) };
+  const shape = sat.orbitShape();
+  const round = `once round every ${sat.periodMinutes.toFixed(0)} min`;
+  if (hit.swarm === starlink) {
+    const b = document.createElement('b');
+    b.textContent = rec.OBJECT_NAME;
+    starlinkPicked.replaceChildren(b, `: ${shellOf(rec).label}, ~${meanAltitudeKm(rec).toFixed(0)} km up, ${round}, `
+      + `launched ${rec.OBJECT_ID?.slice(0, 4)} (${rec.OBJECT_ID}). Click empty space to clear.`);
+  } else {
+    debrisPanel.say(`${rec.OBJECT_NAME} (catalogue ${rec.NORAD_CAT_ID}): ${Math.round(shape.perigeeKm)}–${Math.round(shape.apogeeKm)} km up, `
+      + `tilted ${shape.inclination.toFixed(1)}°, ${round}. Click empty space to clear.`);
+  }
 }
 
 // ---------------------------------------------------------------- close approaches in orbit
@@ -807,6 +826,63 @@ function checkConjunctions(now) {
   conjPanel.tick(now);
 }
 openConjunctions();
+
+// ---------------------------------------------------------------- debris from past collisions
+// Three break-ups (data/debris.js): pick one to draw its pieces still in orbit
+// (a SwarmView, like Starlink, which fades back meanwhile) and see what became
+// of the rest (debrisPanel.js). The code arrives when the panel first opens.
+const debrisBox = document.getElementById('debris');
+let debrisPanel = null;
+let debrisLib = null;                // data/debris.js
+let debris = null;                   // { event, view: SwarmView } on the globe
+let debrisToken = null;              // the latest pick, so a slow download for an older pick is dropped
+const loadDebrisCode = once(() => Promise.all([import('./ui/debrisPanel.js'), import('./data/debris.js')]).then(([ui, data]) => {
+  debrisLib = data;
+  debrisPanel = new ui.DebrisPanel(debrisBox, data.EVENTS, { onPick: (event) => showDebris(event) });
+}));
+
+async function showDebris(event) {
+  if (debris?.event === event) return;
+  clearDebris();
+  const token = {};
+  debrisToken = token;
+  debrisPanel.loading(event);
+  try {
+    const d = await debrisLib.fetchDebris(event);
+    if (debrisToken !== token) return;
+    const colorOf = (r) => ({ color: debrisLib.partOf(event, r.OBJECT_NAME)?.part.color ?? 0xffffff });
+    debris = { event, view: new SwarmView(scene, d.records, colorOf, { size: 3.5 }) };
+    debris.view.update(clock.now());
+    starlink?.setDim(true);
+    debrisPanel.show(event, { ...d, now: clock.now() });
+  } catch (err) {
+    if (debrisToken !== token) return;
+    debrisPanel.message(err.status === 403
+      ? 'CelesTrak allows each download once every 2 hours per network, and this one has already been used from yours. Try again later.'
+      : `Could not download the pieces (${err.message}). Choose it again to retry.`);
+    console.error('Debris:', err);
+  }
+}
+
+function clearDebris() {
+  debrisToken = null;
+  if (!debris) return;
+  if (picked?.swarm === debris.view) pick(null);
+  debris.view.dispose();
+  debris = null;
+  starlink?.setDim(false);
+}
+
+function openDebris() {
+  if (!debrisBox.open) { clearDebris(); debrisPanel?.clear(); return; }
+  loadDebrisCode().catch((err) => {
+    debrisBox.querySelector('.db-text').textContent = `Could not load this panel (${err.message}). Close and open it to try again.`;
+    console.error('Debris panel:', err);
+  });
+}
+debrisBox.addEventListener('toggle', openDebris);
+rememberOpen(debrisBox);
+openDebris();
 
 // ---------------------------------------------------------------- your sky (the round chart)
 // The star catalogue (5,080 stars) arrives just after the globe, with the
@@ -975,6 +1051,7 @@ function frame(t) {
   globe.update(turn, sunInScene(now));
   for (const { view } of tracked.values()) view?.update(now);
   if (starlink) starlink.update(now);
+  if (debris) debris.view.update(now);
   if (picked) picked.view.update(now);
   updateEncounter(now);
   followFocus(dt, now);
